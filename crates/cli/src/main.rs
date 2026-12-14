@@ -29,20 +29,47 @@ fn main() {
         args.next().is_none()
             && (action == "inspect"
                 || action == "packets"
+                || action == "verify-media"
                 || action == "survey"
+                || action == "card-files"
+                || action == "video-fragments"
                 || action == "ntfs-folders"
                 || folder.is_some()
                 || action == "ntfs-index"
                 || action == "ntfs-deleted"
                 || action == "ntfs-formatted")
     }) else {
-        eprintln!("usage: diskotter <inspect|packets|survey|ntfs-index|ntfs-folders|ntfs-folder|ntfs-formatted|ntfs-deleted> <regular file> [gap-map.json]");
+        eprintln!("usage: diskotter <inspect|packets|verify-media|survey|card-files|video-fragments|ntfs-index|ntfs-folders|ntfs-folder|ntfs-formatted|ntfs-deleted> <regular file> [gap-map.json]");
         exit(2);
     };
     let image = Image::open(path).unwrap_or_else(|_| {
         eprintln!("cannot open regular input");
         exit(1)
     });
+    if action == "verify-media" {
+        let a = diskotter_inspect::inspect(image.len(), |o, n| image.read(o, n).ok());
+        let report = diskotter_inspect::decode::verify(
+            image.decoder_input().unwrap_or_else(|_| exit(1)),
+            &a.report,
+            || true,
+        );
+        println!("{}", serde_json::to_string(&report).unwrap());
+        return;
+    }
+    if action == "video-fragments" {
+        let result =
+            diskotter_ntfs::recovery::video_fragments(&image, || true).unwrap_or_else(|_| exit(1));
+        println!("{}", serde_json::to_string(&result).unwrap());
+        return;
+    }
+    if action == "card-files" {
+        let layout = diskotter_ntfs::recovery::card::scan(&image).unwrap_or_else(|e| {
+            eprintln!("Card metadata unavailable ({e:?})");
+            exit(1)
+        });
+        println!("{}", serde_json::to_string(&layout).unwrap());
+        return;
+    }
     if action == "ntfs-folders" || folder.is_some() {
         use diskotter_ntfs::recovery::{deleted_in, folders};
         let dirs = folders(&image).unwrap_or_else(|_| {

@@ -17,6 +17,7 @@ type Result<T> = std::result::Result<T, &'static str>;
 pub enum Mode {
     Video,
     Imaging,
+    Fragments,
     Card,
     Deleted,
     Folder,
@@ -38,6 +39,7 @@ pub enum Outcome {
     },
     Video {
         report: Box<diskotter_inspect::Report>,
+        decode: Option<diskotter_inspect::decode::Decode>,
     },
     Survey {
         covered: String,
@@ -59,6 +61,7 @@ pub struct Job {
     id: String,
     mode: Mode,
     image: Arc<dyn Source>,
+    decoder: Option<std::fs::File>,
     choices: OnceLock<Arc<Vec<recovery::Folder>>>,
     pub(crate) path: std::path::PathBuf,
     results: Mutex<Option<Arc<Vec<Layout>>>>,
@@ -89,6 +92,11 @@ impl Jobs {
         let id = uuid::Uuid::new_v4().to_string();
         let job = Arc::new(Job {
             id: id.clone(),
+            decoder: if mode == Mode::Video && std::env::var_os("DISKOTTER_FFMPEG").is_some() {
+                image.decoder_input().ok()
+            } else {
+                None
+            },
             image: Arc::new(image),
             #[cfg(windows)]
             binding: None,
@@ -134,6 +142,7 @@ impl Jobs {
         let next = Job {
             id: ticket.id.clone(),
             mode,
+            decoder: None,
             image: Arc::new(source),
             path,
             binding: Some(binding),
@@ -163,6 +172,7 @@ impl Jobs {
         let next = Job {
             id: ticket.id.clone(),
             mode: prev.mode,
+            decoder: None,
             image: prev.image.clone(),
             #[cfg(windows)]
             binding: prev.binding.clone(),
@@ -342,7 +352,24 @@ impl Job {
                 Some(b)
             });
             Outcome::Video {
+                decode: self
+                    .decoder
+                    .as_ref()
+                    .and_then(|f| f.try_clone().ok())
+                    .map(|f| {
+                        diskotter_inspect::decode::verify(f, &a.report, || self.check().is_ok())
+                    }),
                 report: Box::new(a.report),
+            }
+        } else if self.mode == Mode::Fragments {
+            let found = recovery::video_fragments(self, || self.check().is_ok())
+                .map_err(|_| "read_error")?;
+            let layouts = serde_json::to_value(&found).map_err(|_| "report_failed")?;
+            *self.results.lock().map_err(|_| "busy")? = Some(Arc::new(found));
+            Outcome::Search {
+                layouts,
+                skipped_partitions: 0,
+                export_enabled: cfg!(windows),
             }
         } else if matches!(self.mode, Mode::Deleted | Mode::Folder | Mode::Formatted) {
             let selection = if let Some(choice) = scope {
@@ -374,6 +401,17 @@ impl Job {
                 _ if &b[510..] == b"\x55\xaa" => "Boot sector",
                 _ => "Unknown",
             };
+            if let Ok(layout) = recovery::card::scan(self) {
+                self.check()?;
+                let found = vec![layout];
+                let layouts = serde_json::to_value(&found).map_err(|_| "report_failed")?;
+                *self.results.lock().map_err(|_| "busy")? = Some(Arc::new(found));
+                return Ok(Outcome::Search {
+                    layouts,
+                    skipped_partitions: 0,
+                    export_enabled: cfg!(windows),
+                });
+            }
             let mut scan = Scan::new(image, MAX_WINDOW as u32).map_err(|_| "image_too_large")?;
             loop {
                 self.check()?;

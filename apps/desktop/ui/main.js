@@ -2,9 +2,10 @@
 const invoke=window.__TAURI__.core.invoke
 const el=id=>document.getElementById(id)
 const modes={
+ fragments:['Reassemble video fragments','Experimental · Search the first 128 MiB of an image for AVC video with a surviving index. Only unique block matches are shown. A candidate can still contain damaged frames or unrelated audio.'],
  folder:['Scan a folder','Open an NTFS image, then choose the folder where the files were deleted. DiskOtter reads volume metadata first and checks file content only inside your selection.'],
- video:['Check a video copy','Choose an MP4 or MOV file. Check the index, dimensions and track positions without decoding the recording.'],
- card:['Survey a card image','Choose a sector-aligned IMG, DD or RAW file. DiskOtter reads each block and checks for a filesystem signature.'],
+ video:['Check a video copy','Choose an MP4 or MOV file. Check the index, dimensions and track positions with optional local decode verification.'],
+ card:['Open a card image','Choose a sector-aligned IMG, DD or RAW file. Find live and deleted FAT32 or exFAT files. Other images get a read-through check.'],
  deleted:['Find deleted files','Select a complete NTFS image to look for released records and recycle bin pairs. Files with unconfirmed folders appear under Orphans.'],
  formatted:['Find a previous volume','Search the first 512 MiB of the NTFS partition for surviving file tables and contiguous JPEG or MP4 data in free space. Earlier layouts stay separate from the current folders.']
 }
@@ -49,7 +50,7 @@ function render(out){
  }else{
    const r=out.report
    el('status').textContent=({structure_readable:'Index readable',suspicious:'Possible structural issue',unchecked:'Check inconclusive',unsupported:'Outside supported formats'})[r.checks.structure]
-   el('report').textContent=[r.findings[0].reason,'Read '+r.coverage.bytes_read+' of '+r.coverage.length+' bytes',...r.tracks.map(t=>[t.codec,t.dimensions?.join(' × '),Number(t.duration_ms)/1000+' s'].filter(Boolean).join(' · ')),'Playback and origin remain unchecked.'].join('\n')
+   el('report').textContent=[r.findings[0].reason,'Read '+r.coverage.bytes_read+' of '+r.coverage.length+' bytes',...r.tracks.map(t=>[t.codec,t.dimensions?.join(' × '),Number(t.duration_ms)/1000+' s'].filter(Boolean).join(' · ')),out.decode?.status==='decoded'?'Decoded '+out.decode.frames+' frames · origin unverified':out.decode?.status==='not_verified'?'Decode failed or incomplete · keep the source':'Playback and origin remain unchecked.'].join('\n')
  }
 }
 const accessErrors={
@@ -222,12 +223,12 @@ const layoutIndex=()=>Number(el('layout').value)
 const files=()=>search.layouts[layoutIndex()].candidates
 function renderSearch(out){
  if(!out.layouts.length){
-   el('status').textContent='No earlier file table found in the search window'
+   el('status').textContent=mode==='fragments'?'No unique reconstruction within this range':'No earlier file table found in the search window'
    return
  }
  search=out
  el('files').hidden=false
- out.layouts.forEach((v,i)=>el('layout').add(new Option((v.candidates[0]?.origin==='anonymous_content'?'Anonymous · contiguous content':mode==='formatted'?'Earlier layout '+(i+1):mode==='folder'?'Selected folder':'Deleted records')+' · Partition @ '+v.volume_offset+' · '+v.cluster_bytes+' B clusters'+(v.table_offset==='0'?'':' · MFT @ '+v.table_offset),String(i))))
+ out.layouts.forEach((v,i)=>el('layout').add(new Option((mode==='fragments'?'AVC · decode unverified':mode==='card'?'Card files':v.candidates[0]?.origin==='anonymous_content'?'Anonymous · contiguous content':mode==='formatted'?'Earlier layout '+(i+1):mode==='folder'?'Selected folder':'Deleted records')+' · Partition @ '+v.volume_offset+' · '+v.cluster_bytes+' B clusters'+(mode==='card'||v.table_offset==='0'?'':' · MFT @ '+v.table_offset),String(i))))
  changeLayout()
 }
 function changeLayout(){
@@ -247,7 +248,8 @@ function changeLayout(){
  refresh()
 }
 function totals(){
- el('count').textContent=picked.size+' selected · '+visible.length+' shown'
+ const bytes=[...picked].reduce((n,i)=>n+Number(files()[i].length),0)
+ el('count').textContent=picked.size+' selected · '+(bytes/1048576).toFixed(2)+' MiB · '+visible.length+' shown'
  el('all').checked=visible.length>0&&visible.every(i=>picked.has(i))
  el('save').disabled=busy||!search?.export_enabled||!picked.size||picked.size>1000
 }
@@ -281,7 +283,7 @@ function refresh(keep=false){
    check.setAttribute('aria-label','Select '+file.name)
    check.checked=picked.has(i)
    check.onchange=()=>{if(check.checked)picked.add(i);else picked.delete(i);totals()}
-   btn.textContent=file.path||((file.origin==='anonymous_content'?'No original name · ':'Orphan · ')+file.name)
+   btn.textContent=(mode==='card'?(file.origin.includes('deleted')?'[Deleted] ':'[Live] '):'')+(file.path||((file.origin==='anonymous_content'?'No original name · ':'Orphan · ')+file.name))
    btn.onclick=()=>preview(i)
    size.textContent=Number(file.length).toLocaleString()+' B'
    row.append(check,btn,size)

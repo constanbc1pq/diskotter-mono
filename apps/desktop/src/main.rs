@@ -98,7 +98,7 @@ async fn choose(mode: Mode, jobs: State<'_, Jobs>) -> Result<Option<Ticket>, &'s
         let name = match mode {
             Mode::Video => "PRIVATE_MARKER.mp4",
             Mode::Folder => "FOLDER.img",
-            Mode::Card | Mode::Imaging => "PRIVATE_MARKER.img",
+            Mode::Card | Mode::Fragments | Mode::Imaging => "PRIVATE_MARKER.img",
             Mode::Deleted | Mode::Formatted => "PRIVATE_MARKER_NTFS.img",
         };
         return jobs

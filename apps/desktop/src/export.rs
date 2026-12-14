@@ -1,4 +1,4 @@
-//! Flat, no-clobber exports to a separately chosen local disk on Windows.
+//! Isolated, no-clobber exports to a separately chosen local disk on Windows.
 use crate::jobs::Job;
 use sha2::{Digest, Sha256};
 use std::{
@@ -29,6 +29,34 @@ fn safe_leaf(index: usize, name: &str) -> String {
         .take(86)
         .collect();
     format!("{:05}-{}", index + 1, clean.trim_end_matches([' ', '.']))
+}
+// Reconstruct the directory hierarchy only from sanitized, prefixed names.
+// The short digest keeps distinct case variants and trimmed names apart.
+fn tree_folder(root: &Path, path: Option<&str>, disk_id: u32) -> Result<std::path::PathBuf> {
+    let mut out = root.to_owned();
+    let Some((parents, _)) = path.and_then(|p| p.rsplit_once('/')) else {
+        return Ok(out);
+    };
+    if parents.len() > 4096 {
+        return Err("invalid_folder");
+    }
+    for (depth, name) in parents.split('/').enumerate() {
+        if depth >= 128 || name.is_empty() || name == "." || name == ".." {
+            return Err("invalid_folder");
+        }
+        let key = format!("{:x}", Sha256::digest(name.as_bytes()));
+        let safe = safe_leaf(0, name);
+        out.push(format!("d-{}-{}", &key[..10], &safe[6..]));
+        match std::fs::create_dir(&out) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            _ => return Err("cannot_create"),
+        }
+        if disk(&out)? != disk_id || !out.is_dir() {
+            return Err("unknown_disk");
+        }
+    }
+    Ok(out)
 }
 pub fn save(job: &Job, layout: usize, mut items: Vec<usize>, dir: &Path) -> Result<usize> {
     let layouts = job.results()?;
@@ -64,6 +92,7 @@ pub fn save(job: &Job, layout: usize, mut items: Vec<usize>, dir: &Path) -> Resu
         if disk(&folder)? != destination {
             return Err("unknown_disk");
         }
+        let folder = tree_folder(&folder, entry.path.as_deref(), destination)?;
         let mut part = tempfile::NamedTempFile::new_in(&folder).map_err(|_| "cannot_create")?;
         entry
             .stream(job, |b| job.check().is_ok() && part.write_all(b).is_ok())

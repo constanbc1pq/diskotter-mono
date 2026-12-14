@@ -1,6 +1,7 @@
 //! Candidate discovery. Paths are local hints, never destination paths.
 use super::*;
 use serde::Serialize;
+pub mod card;
 mod carve;
 mod folders;
 pub use folders::{deleted_in, folders, Folder};
@@ -516,4 +517,52 @@ fn formatted_volume(live: Volume) -> Result<Vec<Layout>> {
         }
     }
     Ok(found)
+}
+
+pub fn video_fragments(src: &dyn Source, active: impl FnMut() -> bool) -> Result<Vec<Layout>> {
+    let len = src.len().min(128 << 20);
+    let mut buf = Vec::with_capacity(len as usize);
+    while buf.len() < (len as usize) {
+        let n = MAX_WINDOW.min(len as usize - buf.len());
+        buf.extend(src.read(buf.len() as u64, n)?)
+    }
+    let (maps, rejected) = diskotter_inspect::fragments::search(&buf, active);
+    let mut groups = BTreeMap::new();
+    for map in maps {
+        let id = (map.blocks[0] * map.unit) as u64;
+        let mut hash = Sha256::new();
+        let mut runs = vec![];
+        let mut left = map.bytes;
+        for block in map.blocks {
+            let off = block * map.unit;
+            let n = map.unit.min(left);
+            hash.update(&buf[off..off + n]);
+            runs.push(Run {
+                off: off as u64,
+                len: n as u64,
+            });
+            left -= n
+        }
+        let l = groups.entry(map.unit).or_insert_with(|| Layout {
+            cluster_bytes: map.unit as u64,
+            table_offset: "0".into(),
+            volume_offset: "0".into(),
+            limited: len < src.len(),
+            candidates: vec![],
+            withheld: rejected,
+        });
+        l.candidates.push(Candidate {
+            record_id: id,
+            name: format!(
+                "video-{id:012x}-{}v-{}a.mp4",
+                map.video_tracks, map.audio_tracks
+            ),
+            path: None,
+            length: map.bytes.to_string(),
+            sha256: format!("{:x}", hash.finalize()),
+            origin: "avc_reconstruction_unverified",
+            data: Content::Ranges(runs),
+        });
+    }
+    Ok(groups.into_values().collect())
 }

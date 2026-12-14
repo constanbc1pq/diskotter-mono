@@ -63,6 +63,10 @@ pub struct Image {
     len: u64,
 }
 impl Image {
+    /// Inherit the same read-only regular file in a separate decoder process.
+    pub fn decoder_input(&self) -> Result<File> {
+        Ok(self.file.try_clone()?)
+    }
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref();
         #[cfg(windows)]

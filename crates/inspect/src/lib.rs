@@ -137,3 +137,6 @@ fn triage_and_independent_outcomes() {
 
 mod mp4;
 pub use mp4::{inspect, Analysis};
+#[cfg(not(target_arch = "wasm32"))]
+pub mod decode;
+pub mod fragments;
