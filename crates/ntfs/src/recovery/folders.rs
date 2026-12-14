@@ -125,7 +125,9 @@ impl Scope<'_> {
 /// The caller passes a directory returned by folders() on the same job.
 /// Re-resolve the directory immediately before scanning to reject stale choices.
 pub fn deleted_in(source: &dyn Source, dir: &Folder, recursive: bool) -> Result<Layout> {
-    let v = Volume::locate(source)?;
+    in_volume(Volume::locate(source)?, dir, recursive)
+}
+pub(super) fn in_volume(v: Volume, dir: &Folder, recursive: bool) -> Result<Layout> {
     let all = records(v)?;
     if !available(&all)?.contains(dir) {
         return Err(Bad);

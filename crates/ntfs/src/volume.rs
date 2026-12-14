@@ -11,7 +11,10 @@ pub(super) struct Volume<'a> {
     pub mft: u64,
 }
 impl<'a> Volume<'a> {
-    fn boot(src: &'a dyn Source, start: u64, max: u64) -> Result<Self> {
+    pub(super) fn boot(src: &'a dyn Source, start: u64, max: u64) -> Result<Self> {
+        if max < 512 || start.checked_add(max).is_none_or(|end| end > src.len()) {
+            return Err(Bad);
+        }
         let b = src.read(start, 512)?;
         if b.get(3..11) != Some(b"NTFS    ") || b.get(510..512) != Some(&[85, 170]) {
             return Err(Bad);

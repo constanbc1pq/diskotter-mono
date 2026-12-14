@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 mod export;
 mod jobs;
 #[cfg(windows)]
@@ -26,7 +27,7 @@ fn smoke_done(app: tauri::AppHandle) {
 fn local_folder_enabled() -> bool {
     #[cfg(windows)]
     {
-        live::enabled() && !smoke()
+        !smoke()
     }
     #[cfg(not(windows))]
     {
@@ -35,6 +36,33 @@ fn local_folder_enabled() -> bool {
 }
 
 #[tauri::command]
+async fn physical_disks() -> Result<serde_json::Value, &'static str> {
+    #[cfg(windows)]
+    if !smoke() {
+        let rows = tauri::async_runtime::spawn_blocking(live::list)
+            .await
+            .map_err(|_| "worker_failed")??;
+        return serde_json::to_value(rows).map_err(|_| "report_failed");
+    }
+    Err("windows_only")
+}
+#[tauri::command]
+async fn choose_disk(
+    id: String,
+    mode: Mode,
+    jobs: State<'_, Jobs>,
+) -> Result<Ticket, &'static str> {
+    #[cfg(windows)]
+    if !smoke() {
+        let state = jobs.inner().clone();
+        return tauri::async_runtime::spawn_blocking(move || state.open_disk(&id, mode))
+            .await
+            .map_err(|_| "worker_failed")?;
+    }
+    let _ = (id, mode, jobs);
+    Err("windows_only")
+}
+#[tauri::command]
 async fn choose_local_folder(jobs: State<'_, Jobs>) -> Result<Option<Ticket>, &'static str> {
     #[cfg(windows)]
     {
@@ -42,7 +70,7 @@ async fn choose_local_folder(jobs: State<'_, Jobs>) -> Result<Option<Ticket>, &'
             return Err("volume_unavailable");
         }
         let Some(path) = rfd::AsyncFileDialog::new()
-            .set_title("Choose a folder on the authorized NTFS test disk")
+            .set_title("Choose a folder on a non-system NTFS disk")
             .pick_folder()
             .await
         else {
@@ -178,6 +206,8 @@ fn main() {
             choose,
             local_folder_enabled,
             choose_local_folder,
+            physical_disks,
+            choose_disk,
             start,
             list_folders,
             change_folder,

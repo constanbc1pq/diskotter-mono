@@ -765,6 +765,7 @@ dependencies = [
  "diskotter-inspect",
  "diskotter-ntfs",
  "diskotter-source",
+ "diskotter-winread",
  "fs2",
  "rfd",
  "serde",
@@ -800,6 +801,18 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+]
+
+[[package]]
+name = "diskotter-winread"
+version = "0.1.0"
+dependencies = [
+ "diskotter-source",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "uuid",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

@@ -20,6 +20,8 @@ enum Content {
 }
 #[derive(Serialize)]
 pub struct Layout {
+    pub volume_offset: String,
+    pub limited: bool,
     pub cluster_bytes: u64,
     pub table_offset: String,
     pub candidates: Vec<Candidate>,
@@ -82,22 +84,56 @@ fn records(v: Volume) -> Result<Records> {
     if map.first().map(|r| r.off) != Some(v.mft) {
         return Err(Bad);
     }
-    let b = collect(v, d, MAX_MFT)?;
-    if b.len() % v.record != 0 {
+    let Data::External { logical, .. } = d else {
         return Err(Bad);
+    };
+    if *logical > 2u64 << 30
+        || *logical % v.record as u64 != 0
+        || *logical / v.record as u64 > 2_000_000
+    {
+        return Err(Limit);
     }
+    // MFT runs need not end on file-record boundaries. Carry the unfinished
+    // bytes across runs and discard each completed window.
     let mut all = Records::new();
-    for (i, b) in b.chunks_exact(v.record).enumerate() {
-        if &b[..4] != b"FILE" {
-            continue;
+    let mut id = 0u64;
+    let mut carry = Vec::new();
+    let mut pending = None;
+    visit(v, map, *logical, |chunk| {
+        if pending.is_some() {
+            return;
         }
-        match parse(v, b.to_vec()) {
-            Ok(r) => {
-                all.insert(i as u64, r);
+        carry.extend_from_slice(chunk);
+        let mut blocks = carry.chunks_exact(v.record);
+        for block in blocks.by_ref() {
+            if &block[..4] == b"FILE" {
+                match parse(v, block.to_vec()) {
+                    Ok(item) => {
+                        all.insert(id, item);
+                    }
+                    Err(e) if matches!(id, 0 | 5 | 6) => {
+                        pending = Some(e);
+                        return;
+                    }
+                    Err(Source(e)) => {
+                        pending = Some(Source(e));
+                        return;
+                    }
+                    // Unsupported streams cannot be candidates or ancestors.
+                    // Live allocations remain protected by the volume bitmap.
+                    Err(_) => {}
+                }
             }
-            Err(_) if b[22] & 1 == 0 => continue,
-            Err(e) => return Err(e),
+            id += 1;
         }
+        let keep = blocks.remainder().len();
+        carry.drain(..carry.len() - keep);
+    })?;
+    if let Some(e) = pending {
+        return Err(e);
+    }
+    if !carry.is_empty() {
+        return Err(Bad);
     }
     if !all.get(&5).is_some_and(|f| f.dir && !f.deleted) {
         return Err(Bad);
@@ -118,7 +154,7 @@ impl Occupied {
                     && r.name.as_ref().is_some_and(|n| n.1 == "$Bitmap")
             })
             .ok_or(Bad)?;
-        let mut bits = collect(v, &rec.parts[0].data, 64 << 20)?;
+        let mut bits = collect(v, &rec.parts[0].data, 256 << 20)?;
         if bits.len() as u64 * 8 < v.size / v.cluster {
             return Err(Bad);
         }
@@ -197,7 +233,9 @@ fn candidate(
         } => *logical,
         _ => return Err(Bad),
     };
-    *budget = budget.checked_sub(length).ok_or(Limit)?;
+    if length > *budget {
+        return Err(Limit);
+    }
     let content = match parts[0] {
         Data::Local(b) => {
             hash.update(b);
@@ -229,6 +267,7 @@ fn candidate(
             Content::Ranges(ranges)
         }
     };
+    *budget -= length;
     Ok((content, length, format!("{:x}", hash.finalize())))
 }
 fn build(
@@ -240,6 +279,8 @@ fn build(
     scope: Option<folders::Scope<'_>>,
 ) -> Result<Layout> {
     let mut layout = Layout {
+        volume_offset: v.start.to_string(),
+        limited: false,
         cluster_bytes: v.cluster,
         table_offset: v.mft.to_string(),
         candidates: vec![],
@@ -323,13 +364,19 @@ fn build(
                 continue;
             }
         }
-        if layout.candidates.len() >= 10_000 {
-            return Err(Limit);
+        if layout.candidates.len() >= 20_000 {
+            layout.limited = true;
+            break;
         }
         let res = candidate(v, streams, used, budget);
         let (data, length, sha256) = match res {
             Ok(x) => x,
-            Err(Limit) => return Err(Limit),
+            Err(Limit) => {
+                layout.limited = true;
+                layout.withheld += 1;
+                continue;
+            }
+            Err(Source(ReadError::InvalidSource)) => return Err(Bad),
             Err(_) => {
                 layout.withheld += 1;
                 continue;
@@ -352,8 +399,30 @@ fn build(
     }
     Ok(layout)
 }
+/// A previously authorized partition. All data offsets remain absolute for
+/// later preview and export through the same read-only source.
+pub struct Partition<'a>(Volume<'a>);
+impl<'a> Partition<'a> {
+    pub fn open(src: &'a dyn Source, start: u64, len: u64) -> Result<Self> {
+        Ok(Self(Volume::boot(src, start, len)?))
+    }
+    pub fn folders(&self) -> Result<Vec<Folder>> {
+        folders::available(&records(self.0)?)
+    }
+    pub fn deleted_in(&self, dir: &Folder, recursive: bool) -> Result<Layout> {
+        folders::in_volume(self.0, dir, recursive)
+    }
+    pub fn deleted(&self) -> Result<Layout> {
+        deleted_volume(self.0)
+    }
+    pub fn formatted(&self) -> Result<Vec<Layout>> {
+        formatted_volume(self.0)
+    }
+}
 pub fn deleted(source: &dyn Source) -> Result<Layout> {
-    let v = Volume::locate(source)?;
+    deleted_volume(Volume::locate(source)?)
+}
+fn deleted_volume(v: Volume) -> Result<Layout> {
     let all = records(v)?;
     let used = Occupied::new(v, &all)?;
     let mut budget = MAX_HASH;
@@ -363,7 +432,9 @@ pub fn deleted(source: &dyn Source) -> Result<Layout> {
 /// Find self-describing earlier MFTs. The current BPB is used for volume bounds
 /// only. Never join a historical record to the current directory tree.
 pub fn formatted(source: &dyn Source) -> Result<Vec<Layout>> {
-    let live = Volume::locate(source)?;
+    formatted_volume(Volume::locate(source)?)
+}
+fn formatted_volume(live: Volume) -> Result<Vec<Layout>> {
     let current = records(live)?;
     let used = Occupied::new(live, &current)?;
     let mut found = Vec::new();

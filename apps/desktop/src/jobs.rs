@@ -32,6 +32,7 @@ pub struct Ticket {
 pub enum Outcome {
     Search {
         layouts: serde_json::Value,
+        skipped_partitions: usize,
         export_enabled: bool,
     },
     Video {
@@ -50,12 +51,7 @@ pub struct Selection {
     recursive: bool,
 }
 #[cfg(windows)]
-#[derive(Clone)]
-struct Binding {
-    relative: String,
-    reference: u64,
-    disk: u32,
-}
+use crate::live::Binding;
 pub struct Job {
     #[cfg(windows)]
     binding: Option<Binding>,
@@ -110,24 +106,30 @@ impl Jobs {
     }
     #[cfg(windows)]
     pub fn open_local(&self, path: std::path::PathBuf) -> Result<Ticket> {
-        let (letter, relative, reference) = crate::live::folder(&path)?;
-        let source = crate::live::Reader::open(letter)?;
-        let disk = source.disk;
-        crate::live::confirm(&path, reference, disk)?;
+        let binding = Binding::directory(&path)?;
+        self.open_live(Mode::Folder, binding, path)
+    }
+    #[cfg(windows)]
+    pub fn open_disk(&self, id: &str, mode: Mode) -> Result<Ticket> {
+        if !matches!(mode, Mode::Deleted | Mode::Formatted) {
+            return Err("invalid_mode");
+        }
+        self.open_live(mode, Binding::selected(id)?, Default::default())
+    }
+    #[cfg(windows)]
+    fn open_live(&self, mode: Mode, binding: Binding, path: std::path::PathBuf) -> Result<Ticket> {
+        let source = crate::live::Reader::open(binding.disk.clone())?;
+        binding.confirm(&path)?;
         let ticket = Ticket {
             id: uuid::Uuid::new_v4().to_string(),
             length: source.len().to_string(),
         };
         let next = Job {
             id: ticket.id.clone(),
-            mode: Mode::Folder,
+            mode,
             image: Arc::new(source),
             path,
-            binding: Some(Binding {
-                relative,
-                reference,
-                disk,
-            }),
+            binding: Some(binding),
             results: Mutex::new(None),
             choices: OnceLock::new(),
             stopped: false.into(),
@@ -193,9 +195,16 @@ impl Job {
         self.check()?;
         #[cfg(windows)]
         if let Some(binding) = &self.binding {
-            crate::live::confirm(&self.path, binding.reference, binding.disk)?;
+            binding.confirm(&self.path)?;
         }
         self.check()
+    }
+    pub(crate) fn source_disk(&self) -> Result<u32> {
+        #[cfg(windows)]
+        if let Some(b) = &self.binding {
+            return Ok(b.disk.number);
+        }
+        crate::export::disk(&self.path)
     }
     pub fn progress(&self) -> String {
         self.progress.load(Ordering::Relaxed).to_string()
@@ -221,17 +230,22 @@ impl Job {
             return Err("invalid_mode");
         }
         if self.choices.get().is_none() {
-            let list = recovery::folders(self).map_err(|_| "ntfs_unavailable")?;
             #[cfg(windows)]
             let list = if let Some(b) = &self.binding {
-                let only = list
+                let (_, rel, id) = b.scope.as_ref().ok_or("invalid_scope")?;
+                let p = &b.disk.partitions[0];
+                let only = recovery::Partition::open(self, p.start, p.bytes)
+                    .and_then(|v| v.folders())
+                    .map_err(|_| "ntfs_unavailable")?
                     .into_iter()
-                    .find(|d| d.identifies(&b.relative, b.reference))
+                    .find(|d| d.identifies(rel, *id))
                     .ok_or("directory_changed")?;
                 vec![only]
             } else {
-                list
+                recovery::folders(self).map_err(|_| "ntfs_unavailable")?
             };
+            #[cfg(not(windows))]
+            let list = recovery::folders(self).map_err(|_| "ntfs_unavailable")?;
             self.choices.set(Arc::new(list)).map_err(|_| "busy")?;
         }
         self.check()?;
@@ -242,6 +256,52 @@ impl Job {
             .iter()
             .map(|f| f.path.clone())
             .collect())
+    }
+    fn search(&self, scope: Option<(&recovery::Folder, bool)>) -> Result<(Vec<Layout>, usize)> {
+        #[cfg(windows)]
+        if let Some(binding) = &self.binding {
+            let mut found = vec![];
+            let mut skipped = 0;
+            let mut success = false;
+            for p in binding
+                .disk
+                .partitions
+                .iter()
+                .filter(|p| p.fs.eq_ignore_ascii_case("NTFS"))
+            {
+                self.check()?;
+                let result = recovery::Partition::open(self, p.start, p.bytes).and_then(|v| {
+                    if let Some((dir, recursive)) = scope {
+                        v.deleted_in(dir, recursive).map(|l| vec![l])
+                    } else if self.mode == Mode::Deleted {
+                        v.deleted().map(|l| vec![l])
+                    } else {
+                        v.formatted()
+                    }
+                });
+                match result {
+                    Ok(items) => {
+                        found.extend(items);
+                        success = true;
+                    }
+                    Err(diskotter_ntfs::Error::Source(_)) => return Err("device_changed"),
+                    Err(_) => skipped += 1,
+                }
+            }
+            if !success {
+                return Err("ntfs_unavailable");
+            }
+            return Ok((found, skipped));
+        }
+        let found = if let Some((dir, recursive)) = scope {
+            recovery::deleted_in(self, dir, recursive).map(|l| vec![l])
+        } else if self.mode == Mode::Deleted {
+            recovery::deleted(self).map(|l| vec![l])
+        } else {
+            recovery::formatted(self)
+        }
+        .map_err(|_| "ntfs_unavailable")?;
+        Ok((found, 0))
     }
     pub fn run(&self, scope: Option<Selection>) -> Result<Outcome> {
         if scope.is_some() != (self.mode == Mode::Folder) {
@@ -263,25 +323,24 @@ impl Job {
                 report: Box::new(a.report),
             }
         } else if matches!(self.mode, Mode::Deleted | Mode::Folder | Mode::Formatted) {
-            let found = if let Some(choice) = scope {
+            let selection = if let Some(choice) = scope {
                 let dir = self
                     .choices
                     .get()
-                    .and_then(|items| items.get(choice.index))
+                    .and_then(|i| i.get(choice.index))
                     .ok_or("invalid_scope")?;
                 self.confirm_source()?;
-                recovery::deleted_in(self, dir, choice.recursive).map(|one| vec![one])
-            } else if self.mode == Mode::Deleted {
-                recovery::deleted(self).map(|one| vec![one])
+                Some((dir, choice.recursive))
             } else {
-                recovery::formatted(self)
-            }
-            .map_err(|_| "ntfs_unavailable")?;
+                None
+            };
+            let (found, skipped_partitions) = self.search(selection)?;
             self.confirm_source()?;
             let layouts = serde_json::to_value(&found).map_err(|_| "report_failed")?;
             *self.results.lock().map_err(|_| "busy")? = Some(Arc::new(found));
             Outcome::Search {
                 layouts,
+                skipped_partitions,
                 export_enabled: cfg!(windows),
             }
         } else {

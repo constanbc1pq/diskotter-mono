@@ -1,266 +1,119 @@
-//! Internal, Windows-only reader for an explicitly allowlisted non-system test
-//! volume. It inherits the caller's rights and has no elevation or write action.
-use diskotter_source::{ReadError, Source, MAX_WINDOW};
+//! The renderer receives opaque, single-use choices. A raw path, disk number
+//! or partition offset supplied by the renderer is never a valid input.
+use diskotter_winread::{disk_number, folder, inventory, Disk, Result, CHANGED, DENIED};
+pub use diskotter_winread::{serve, Reader, FLAG};
+use serde::Serialize;
 use std::{
-    fs::OpenOptions,
-    io::{self, Read, Write},
-    os::windows::{
-        fs::{FileExt, MetadataExt, OpenOptionsExt},
-        process::CommandExt,
-    },
-    path::{Component, Path, Prefix},
-    process::{Child, ChildStdin, ChildStdout, Command, Stdio},
-    sync::Mutex,
+    collections::HashMap,
+    path::Path,
+    sync::{Mutex, OnceLock},
 };
-use uuid::Uuid;
-type Result<T> = std::result::Result<T, &'static str>;
-const DENIED: &str = "volume_unavailable";
-const NO_WINDOW: u32 = 0x08000000;
-const REPARSE: u32 = 0x400;
-const SECTOR: u64 = 4096;
-pub const FLAG: &str = "--diskotter-volume-reader";
-
-pub fn enabled() -> bool {
-    allowed().is_ok()
+#[derive(Serialize)]
+pub struct Choice {
+    id: String,
+    label: String,
 }
-fn allowed() -> Result<Uuid> {
-    let value = std::env::var("DISKOTTER_TEST_VOLUME_ID").map_err(|_| DENIED)?;
-    Uuid::parse_str(&value)
-        .ok()
-        .filter(|id| !id.is_nil())
-        .ok_or(DENIED)
-}
-fn system(name: &str) -> Result<Command> {
-    let root = std::env::var_os("SystemRoot").ok_or(DENIED)?;
-    let mut cmd = Command::new(Path::new(&root).join("System32").join(name));
-    cmd.stdin(Stdio::null()).creation_flags(NO_WINDOW);
-    Ok(cmd)
-}
-#[derive(serde::Deserialize, PartialEq)]
-struct VolumeInfo {
-    path: String,
-    disk: u32,
-    bytes: u64,
-}
-fn info(letter: u8) -> Result<VolumeInfo> {
-    let allow = allowed()?;
-    if !letter.is_ascii_uppercase() {
-        return Err(DENIED);
-    }
-    // The only interpolated value is one uppercase ASCII letter. Folder paths
-    // never enter the script. Reject dynamic, system and virtual disks.
-    let query=r#"
-$ErrorActionPreference='Stop'
-$drive='@'
-$p=@(Get-Partition -DriveLetter $drive)
-$v=@(Get-Volume -DriveLetter $drive)
-if($p.Count -ne 1 -or $v.Count -ne 1){exit 2}
-$d=@($p[0] | Get-Disk)
-if($d.Count -ne 1 -or $d[0].IsSystem -or $d[0].IsBoot -or $p[0].IsSystem -or $p[0].IsBoot){exit 2}
-if($d[0].BusType -notin @('USB','SATA','ATA','NVMe','SD','MMC','SAS')){exit 2}
-if($v[0].FileSystem -ne 'NTFS' -or $v[0].HealthStatus -ne 'Healthy'){exit 2}
-if($d[0].LogicalSectorSize -notin @(512,4096) -or $d[0].PhysicalSectorSize -notin @(512,4096)){exit 2}
-if($p[0].AccessPaths -notcontains $v[0].Path){exit 2}
-[pscustomobject]@{path=$v[0].Path;disk=$d[0].Number;bytes=$p[0].Size} | ConvertTo-Json -Compress
-"#.replace("'@'",&format!("'{}'",letter as char));
-    let out = system(r"WindowsPowerShell\v1.0\powershell.exe")?
-        .args(["-NoProfile", "-NonInteractive", "-Command", &query])
-        .output()
-        .map_err(|_| DENIED)?;
-    if !out.status.success() {
-        return Err(DENIED);
-    }
-    let v: VolumeInfo = serde_json::from_slice(&out.stdout).map_err(|_| DENIED)?;
-    if !v
-        .path
-        .eq_ignore_ascii_case(&format!("\\\\?\\Volume{{{allow}}}\\"))
-        || v.bytes < SECTOR
-        || v.bytes % SECTOR != 0
-    {
-        return Err(DENIED);
-    }
-    Ok(v)
+static CHOICES: OnceLock<Mutex<HashMap<String, Disk>>> = OnceLock::new();
+fn choices() -> &'static Mutex<HashMap<String, Disk>> {
+    CHOICES.get_or_init(Default::default)
 }
 
-pub fn folder(path: &Path) -> Result<(u8, String, u64)> {
-    if !path.is_absolute() || !path.is_dir() {
-        return Err(DENIED);
-    }
-    let mut parts = path.components();
-    let Some(Component::Prefix(prefix)) = parts.next() else {
-        return Err(DENIED);
+pub fn list() -> Result<Vec<Choice>> {
+    let mut cache = HashMap::new();
+    let mut rows = Vec::new();
+    let mut push = |disk: Disk, label: String| {
+        let id = uuid::Uuid::new_v4().to_string();
+        cache.insert(id.clone(), disk);
+        rows.push(Choice { id, label });
     };
-    let drive = match prefix.kind() {
-        Prefix::Disk(c) | Prefix::VerbatimDisk(c) if c.is_ascii_alphabetic() => {
-            c.to_ascii_uppercase()
+    for d in inventory()? {
+        let ntfs = d
+            .partitions
+            .iter()
+            .filter(|p| p.fs.eq_ignore_ascii_case("NTFS"))
+            .count();
+        let name = format!(
+            "Disk {} · {} · {} · {:.1} GiB",
+            d.number,
+            d.model,
+            d.bus,
+            d.bytes as f64 / 1073741824.0
+        );
+        if ntfs > 0 {
+            push(d.clone(), format!("{name} · All {ntfs} NTFS partitions"));
         }
-        _ => return Err(DENIED),
-    };
-    if parts.next() != Some(Component::RootDir) {
-        return Err(DENIED);
-    }
-    let mut names = Vec::new();
-    for part in parts {
-        let Component::Normal(component) = part else {
-            return Err(DENIED);
-        };
-        let name = component.to_str().ok_or(DENIED)?;
-        if name.contains(':') || name.starts_with('$') {
-            return Err(DENIED);
-        }
-        names.push(name);
-    }
-    if names.is_empty() {
-        return Err(DENIED);
-    }
-    for part in path.ancestors() {
-        if part
-            .symlink_metadata()
-            .map_err(|_| DENIED)?
-            .file_attributes()
-            & REPARSE
-            != 0
+        for p in d
+            .partitions
+            .iter()
+            .filter(|p| p.fs.eq_ignore_ascii_case("NTFS"))
         {
-            return Err(DENIED);
+            let letter = if p.letter.is_empty() {
+                String::new()
+            } else {
+                format!("{}: · ", p.letter)
+            };
+            push(
+                d.select(Some(p.number))?,
+                format!(
+                    "Disk {} / Partition {} · {letter}{} · {:.1} GiB",
+                    d.number,
+                    p.number,
+                    p.fs,
+                    p.bytes as f64 / 1073741824.0
+                ),
+            );
         }
     }
-    let out = system("fsutil.exe")?
-        .args(["file", "queryfileid"])
-        .arg(path)
-        .output()
-        .map_err(|_| DENIED)?;
-    if !out.status.success() {
-        return Err(DENIED);
-    }
-    let text = String::from_utf8_lossy(&out.stdout);
-    let digits = text
-        .split_whitespace()
-        .find_map(|p| p.strip_prefix("0x"))
-        .ok_or(DENIED)?;
-    let reference = u64::from_str_radix(digits, 16).map_err(|_| DENIED)?;
-    if reference >> 48 == 0 {
-        return Err(DENIED);
-    }
-    Ok((drive, names.join("/"), reference))
+    *choices().lock().map_err(|_| "busy")? = cache;
+    Ok(rows)
 }
-
-// No commands or paths are accepted over the pipe. The child opens one volume
-// by its validated GUID, never by a drive letter or PhysicalDrive number.
-pub fn serve() -> std::result::Result<(), ()> {
-    let mut input = io::stdin().lock();
-    let mut output = io::stdout().lock();
-    let mut selector = [0; 1];
-    input.read_exact(&mut selector).map_err(|_| ())?;
-    let v = info(selector[0]).map_err(|_| ())?;
-    let device = OpenOptions::new()
-        .read(true)
-        .share_mode(3)
-        .open(v.path.trim_end_matches('\\'))
-        .map_err(|_| ())?;
-    if info(selector[0]).map_err(|_| ())? != v {
-        return Err(());
+#[derive(Clone)]
+pub struct Binding {
+    pub disk: Disk,
+    pub scope: Option<(char, String, u64)>,
+}
+impl Binding {
+    pub fn selected(id: &str) -> Result<Self> {
+        let mut cache = choices().lock().map_err(|_| "busy")?;
+        let disk = cache.remove(id).ok_or(CHANGED)?;
+        cache.clear();
+        Ok(Self { disk, scope: None })
     }
-    output
-        .write_all(&v.bytes.to_le_bytes())
-        .and_then(|_| output.write_all(&v.disk.to_le_bytes()))
-        .and_then(|_| output.flush())
-        .map_err(|_| ())?;
-    let mut area = vec![0u8; MAX_WINDOW + 8192];
-    let shift = (4096 - (area.as_ptr() as usize % 4096)) % 4096;
-    let mut packet = [0u8; 12];
-    while input.read_exact(&mut packet).is_ok() {
-        let pos = u64::from_le_bytes(packet[..8].try_into().unwrap());
-        let count = u32::from_le_bytes(packet[8..].try_into().unwrap()) as usize;
-        let last = pos.checked_add(count as u64).ok_or(())?;
-        if count == 0 || count > MAX_WINDOW || last > v.bytes {
-            return Err(());
+    pub fn directory(path: &Path) -> Result<Self> {
+        let scope = folder(path)?;
+        if scope.1.is_empty() {
+            return Err("select_subfolder");
         }
-        let start = pos / SECTOR * SECTOR;
-        let pad = (pos - start) as usize;
-        let aligned = (pad + count).div_ceil(4096) * 4096;
-        let window = &mut area[shift..shift + aligned];
-        if device.seek_read(window, start).map_err(|_| ())? != aligned {
-            return Err(());
+        let number = disk_number(path)?;
+        let d = inventory()?
+            .into_iter()
+            .find(|d| d.number == number)
+            .ok_or(DENIED)?;
+        let p = d
+            .partitions
+            .iter()
+            .find(|p| p.letter == scope.0.to_string() && p.fs.eq_ignore_ascii_case("NTFS"))
+            .ok_or(DENIED)?;
+        Ok(Self {
+            disk: d.select(Some(p.number))?,
+            scope: Some(scope),
+        })
+    }
+    pub fn confirm(&self, path: &Path) -> Result<()> {
+        let d = &self.disk;
+        if let Some(scope) = &self.scope {
+            if &folder(path)? != scope || disk_number(path)? != d.number {
+                return Err("directory_changed");
+            }
         }
-        output
-            .write_all(&window[pad..pad + count])
-            .and_then(|_| output.flush())
-            .map_err(|_| ())?;
-    }
-    Ok(())
-}
-struct Pipe {
-    child: Child,
-    tx: ChildStdin,
-    rx: ChildStdout,
-}
-impl Drop for Pipe {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-pub struct Reader {
-    pipe: Mutex<Pipe>,
-    bytes: u64,
-    pub disk: u32,
-}
-impl Reader {
-    pub fn open(letter: u8) -> Result<Self> {
-        allowed()?;
-        let mut child = Command::new(std::env::current_exe().map_err(|_| DENIED)?)
-            .arg(FLAG)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .creation_flags(NO_WINDOW)
-            .spawn()
-            .map_err(|_| DENIED)?;
-        let mut pipe = Pipe {
-            tx: child.stdin.take().ok_or(DENIED)?,
-            rx: child.stdout.take().ok_or(DENIED)?,
-            child,
-        };
-        pipe.tx.write_all(&[letter]).map_err(|_| DENIED)?;
-        let mut response = [0u8; 12];
-        pipe.rx.read_exact(&mut response).map_err(|_| DENIED)?;
-        let bytes = u64::from_le_bytes(response[..8].try_into().unwrap());
-        let disk = u32::from_le_bytes(response[8..].try_into().unwrap());
-        let reader = Self {
-            bytes,
-            disk,
-            pipe: Mutex::new(pipe),
-        };
-        let header = reader.read(0, 512).map_err(|_| DENIED)?;
-        if &header[3..11] != b"NTFS    " {
-            return Err(DENIED);
+        let now = inventory()?
+            .into_iter()
+            .find(|m| m.number == d.number)
+            .ok_or(CHANGED)?;
+        let now = now.select((d.partitions.len() == 1).then_some(d.partitions[0].number))?;
+        if &now != d {
+            return Err(CHANGED);
         }
-        Ok(reader)
+        Ok(())
     }
-}
-impl Source for Reader {
-    fn len(&self) -> u64 {
-        self.bytes
-    }
-    fn read(&self, o: u64, n: usize) -> diskotter_source::Result<Vec<u8>> {
-        if n > MAX_WINDOW || o.checked_add(n as u64).is_none_or(|x| x > self.bytes) {
-            return Err(ReadError::Bounds);
-        }
-        if n == 0 {
-            return Ok(vec![]);
-        }
-        let mut pipe = self.pipe.lock().map_err(|_| ReadError::InvalidSource)?;
-        let mut data = vec![0; n];
-        pipe.tx.write_all(&o.to_le_bytes())?;
-        pipe.tx.write_all(&(n as u32).to_le_bytes())?;
-        pipe.rx.read_exact(&mut data)?;
-        Ok(data)
-    }
-}
-pub fn confirm(path: &Path, reference: u64, disk: u32) -> Result<()> {
-    let (letter, _, current) = folder(path)?;
-    if reference != current || info(letter)?.disk != disk {
-        return Err(DENIED);
-    }
-    Ok(())
 }

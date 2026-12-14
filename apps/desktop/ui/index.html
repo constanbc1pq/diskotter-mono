@@ -9,6 +9,13 @@
 <p id="help"></p>
 <div class="box"><div id="status" role="status">Ready</div><progress hidden id="progress" max="100"></progress>
 <div id="report"></div>
+<div id="drives" hidden>
+<label for="disk">Physical disk or partition</label>
+<select id="disk"><option value="">Refresh to find eligible drives</option></select>
+<p>Only healthy non-system disks are available. Pause writes to the source. Confirm the disk number in the read-only access dialog.</p>
+<button id="scan-disk" class="primary" disabled>Scan selected disk</button>
+<button id="refresh-disks">Refresh disks</button>
+</div>
 <div id="scope-panel" hidden>
 <label id="scope-label" for="folder-query">Folder in this image</label>
 <input id="folder-query" type="search" placeholder="Find a folder by name" autocomplete="off">
@@ -24,8 +31,9 @@
 <label>Record set <select id="layout"></select></label>
 <div class="filters"><input type="search" placeholder="Search by file or folder" id="filter" aria-label="Search candidates">
 <select id="folder" aria-label="Folder"></select></div>
-<div class="toolbar"><label><input type="checkbox" id="all"> Select visible</label><span id="count"></span></div>
+<div class="toolbar"><label><input type="checkbox" id="all"> Select page</label><span id="count"></span></div>
 <div id="rows"></div>
+<div id="pager" hidden><button id="back">Previous</button> <span id="page-info"></span> <button id="next">Next</button></div>
 <pre id="preview" hidden></pre>
 <button class="primary" id="save" disabled>Save selected copies</button>
 <p role="status" id="resultMsg"></p></div>

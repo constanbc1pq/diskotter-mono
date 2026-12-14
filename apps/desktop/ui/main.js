@@ -11,6 +11,8 @@ const modes={
 let mode='video',current=null,busy=false,localEnabled=false,liveFolder=false
 function controls(locked){
  busy=locked
+ el('disk').disabled=el('refresh-disks').disabled=locked
+ el('scan-disk').disabled=locked||!el('disk').value
  el('choose').disabled=locked
  el('choose-local').disabled=locked
  el('rescope').disabled=locked
@@ -22,11 +24,13 @@ function controls(locked){
 function select(key){
  discard()
  mode=key
+ el('drives').hidden=!localEnabled||!['deleted','formatted'].includes(key)
  el('choose-local').hidden=mode!=='folder'||!localEnabled
  document.querySelectorAll('[data-mode]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.mode===key)))
  el('heading').textContent=modes[key][0]
  el('help').textContent=modes[key][1]
- if(key==='folder'&&localEnabled)el('help').textContent='Choose a folder on the authorized non-system NTFS test disk or open an image. Only verified matches can be previewed.'
+ if(key==='folder'&&localEnabled)el('help').textContent='Choose a folder on a non-system NTFS drive or open an image. Only verified matches can be previewed.'
+ if(key==='deleted'&&localEnabled)el('help').textContent='Scan a physical drive, one NTFS partition or an image for deleted files. Choose Scan a folder to limit the search to a directory.'
  el('choose').textContent=key==='video'?'Choose video copy':'Open disk image'
  el('report').textContent=''
  el('status').textContent='Ready'
@@ -43,7 +47,31 @@ function render(out){
    el('report').textContent=[r.findings[0].reason,'Read '+r.coverage.bytes_read+' of '+r.coverage.length+' bytes',...r.tracks.map(t=>[t.codec,t.dimensions?.join(' × '),Number(t.duration_ms)/1000+' s'].filter(Boolean).join(' · ')),'Playback and origin remain unchecked.'].join('\n')
  }
 }
-async function run(local=false){
+const accessErrors={
+ permission_cancelled:'Access cancelled. No disk was opened.',
+ volume_unavailable:'Choose a healthy, unlocked, non-system disk. Check permissions or open an image.',
+ reparse_point:'Choose a direct local folder without junctions or symbolic links.',
+ select_subfolder:'Select a folder below the drive root, or scan the entire partition in Deleted files.',
+ device_changed:'The source changed or disconnected. Refresh disks and verify the drive.',
+ directory_changed:'This folder no longer matches its NTFS record. Choose it again.'
+}
+el('disk').onchange=()=>{el('scan-disk').disabled=busy||!el('disk').value}
+el('refresh-disks').onclick=async()=>{
+ if(busy)return
+ discard()
+ controls(true)
+ el('report').textContent=''
+ el('status').textContent='Looking for eligible disks…'
+ el('disk').replaceChildren(new Option('Choose a physical disk or partition',''))
+ try{
+   const list=await invoke('physical_disks')
+   for(const row of list)el('disk').add(new Option(row.label,row.id))
+   el('status').textContent=list.length?'Choose a source':'No eligible NTFS drive found. You can still open an image.'
+ }catch(e){el('status').textContent=accessErrors[e]||'Disk discovery failed. Open an image instead.'}
+ finally{controls(false)}
+}
+el('scan-disk').onclick=()=>{if(el('disk').value)run(false,el('disk').value)}
+async function run(local=false,diskId=null){
  if(busy)return
  discard()
  controls(true)
@@ -51,12 +79,16 @@ async function run(local=false){
  el('report').textContent=''
  el('status').textContent='Choose an input'
  try{
-   ticket=local?await invoke('choose_local_folder'):await invoke('choose',{mode})
+   if(diskId){
+     el('status').textContent='Confirm read-only access in Windows…'
+     el('disk').replaceChildren(new Option('Refresh to find eligible drives',''))
+   }
+   ticket=diskId?await invoke('choose_disk',{id:diskId,mode}):local?await invoke('choose_local_folder'):await invoke('choose',{mode})
    liveFolder=local
    if(!ticket){el('status').textContent='Ready';return}
    current=ticket
    controls(true)
-   el('status').textContent=mode==='video'?'Checking index…':'Reading image…'
+   el('status').textContent=mode==='video'?'Checking index…':diskId?'Reading disk metadata…':'Reading image…'
    el('progress').hidden=false
    el('progress').removeAttribute('value')
    if(mode==='folder'){
@@ -68,14 +100,17 @@ async function run(local=false){
      showScope()
      return
    }
-   if(mode==='card')timer=setInterval(async()=>{
+   timer=setInterval(async()=>{
      const n=await invoke('progress',{id:ticket.id}).catch(()=>null)
-     if(n!==null&&current===ticket)el('progress').value=100*Number(n)/Number(ticket.length)
+     if(n!==null&&current===ticket){
+       if(mode==='card')el('progress').value=100*Number(n)/Number(ticket.length)
+       else el('status').textContent='Scanning · '+(Number(n)/1048576).toFixed(1)+' MiB read'
+     }
    },250)
    const out=await invoke('start',{id:ticket.id})
    if(current===ticket){render(out);return out}
  }catch(e){
-   if(!ticket||current===ticket)el('status').textContent=e==='volume_unavailable'||e==='directory_changed'?'Cannot verify the selected test volume, permissions or folder identity. Open an image instead.':e==='ntfs_unavailable'?'A supported NTFS table could not be read. The image may be incomplete or outside current limits.':e==='raw_image_required'?'Select a sector-aligned IMG, DD or RAW image.':'Unable to read this input. Reopen a stable copy.'
+   if(!ticket||current===ticket)el('status').textContent=accessErrors[e]||(e==='ntfs_unavailable'?'A supported NTFS table could not be read. The image may be incomplete or outside current limits.':e==='raw_image_required'?'Select a sector-aligned IMG, DD or RAW image.':'Unable to read this input. Reopen a stable copy.')
  }finally{
    clearInterval(timer)
    if(ticket&&!search&&!dirs.length)await invoke('close_job',{id:ticket.id}).catch(()=>{})
@@ -96,9 +131,9 @@ el('cancel').onclick=()=>{
  invoke('close_job',{id}).catch(()=>{})
 }
 async function boot(){
- select('video')
  const smoke=await invoke('workspace_ready')
  localEnabled=await invoke('local_folder_enabled')
+ select(localEnabled?'deleted':'video')
  controls(false)
  if(smoke){
    for(const key of Object.keys(modes)){
@@ -168,7 +203,7 @@ function renderSearch(out){
  }
  search=out
  el('files').hidden=false
- out.layouts.forEach((v,i)=>el('layout').add(new Option((mode==='formatted'?'Earlier layout '+(i+1):mode==='folder'?'Selected folder':'Deleted records')+' · '+v.cluster_bytes+' B clusters · MFT @ '+v.table_offset,String(i))))
+ out.layouts.forEach((v,i)=>el('layout').add(new Option((mode==='formatted'?'Earlier layout '+(i+1):mode==='folder'?'Selected folder':'Deleted records')+' · Partition @ '+v.volume_offset+' · '+v.cluster_bytes+' B clusters · MFT @ '+v.table_offset,String(i))))
  changeLayout()
 }
 function changeLayout(){
@@ -180,7 +215,7 @@ function changeLayout(){
  const layout=search.layouts[layoutIndex()]
  el('status').textContent=layout.candidates.length+' candidates'
  const where=mode==='folder'?scopeDescription()+'\n':''
- el('report').textContent=where+layout.withheld+' records withheld due to conflicts, gaps or unsupported mappings.'
+ el('report').textContent=where+(search.skipped_partitions?search.skipped_partitions+' partitions unread. ':'')+(layout.limited?'Partial results · scan limit reached. ':'')+layout.withheld+' records withheld due to conflicts, gaps or unsupported mappings.'
  if(!layout.candidates.length&&mode==='folder')el('resultMsg').textContent='No verified matches in this scope. Change the folder or use Deleted files for an independent search including orphans.'
  const folders=new Set(files().map(folderOf))
  el('folder').replaceChildren(new Option('All folders',''))
@@ -192,7 +227,12 @@ function totals(){
  el('all').checked=visible.length>0&&visible.every(i=>picked.has(i))
  el('save').disabled=busy||!search?.export_enabled||!picked.size||picked.size>1000
 }
-function refresh(){
+let page=0
+const perPage=100
+el('back').onclick=()=>{page--;refresh(true)}
+el('next').onclick=()=>{page++;refresh(true)}
+function refresh(keep=false){
+ if(keep!==true)page=0
  if(!search)return
  const q=el('filter').value.trim().toLowerCase(),folder=el('folder').value
  const rows=document.createDocumentFragment()
@@ -201,6 +241,16 @@ function refresh(){
    if(folder&&folderOf(file)!==folder)return
    if(!(file.path||file.name).toLowerCase().includes(q))return
    visible.push(i)
+ })
+ const total=visible.length
+ page=Math.max(0,Math.min(page,Math.ceil(total/perPage)-1))
+ el('pager').hidden=total<=perPage
+ el('page-info').textContent=(page+1)+' / '+Math.ceil(total/perPage)+' · '+total+' matches'
+ el('back').disabled=page===0
+ el('next').disabled=(page+1)*perPage>=total
+ visible=visible.slice(page*perPage,(page+1)*perPage)
+ for(const i of visible){
+   const file=files()[i]
    const row=document.createElement('div'),check=document.createElement('input'),btn=document.createElement('button'),size=document.createElement('span')
    row.className='row'
    check.type='checkbox'
@@ -212,7 +262,7 @@ function refresh(){
    size.textContent=Number(file.length).toLocaleString()+' B'
    row.append(check,btn,size)
    rows.append(row)
- })
+ }
  el('rows').replaceChildren(rows)
  totals()
 }
@@ -233,7 +283,7 @@ el('filter').oninput=refresh
 el('layout').onchange=changeLayout
 el('all').onchange=()=>{
  for(const i of visible)if(el('all').checked)picked.add(i);else picked.delete(i)
- refresh()
+ refresh(true)
 }
 el('save').onclick=async()=>{
  if(!search||busy||!current)return
@@ -246,7 +296,7 @@ el('save').onclick=async()=>{
    if(current?.id===id)el('resultMsg').textContent=count?count+' copies saved and read back.':'Save cancelled.'
  }catch(e){
    const errors={same_disk:'Select a different physical drive.',unknown_disk:'Cannot verify the physical drive. Choose a direct local disk.',no_space:'Insufficient free space.',verify_failed:'Verification failed. The incomplete copy was discarded.'}
-   if(current?.id===id)el('resultMsg').textContent=errors[e]||'Save stopped. Completed files are still on the destination.'
+   if(current?.id===id)el('resultMsg').textContent=errors[e]||accessErrors[e]||'Save stopped. Completed files are still on the destination.'
  }finally{
    controls(false)
    el('layout').disabled=false
@@ -327,7 +377,7 @@ async function scanScope(){
  }catch{
    if(ticket!==current)return
    discard()
-   el('status').textContent='Cannot verify this folder. Reopen the image and choose again.'
+   el('status').textContent='Cannot verify this folder. Choose the source again.'
  }finally{el('progress').hidden=true;controls(false)}
 }
 el('folder-query').oninput=()=>filterDirs()

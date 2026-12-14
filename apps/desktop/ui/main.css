@@ -14,3 +14,10 @@ section{min-width:0}#files{padding:20px}select,input[type=search]{min-width:0;bo
 #report{overflow-wrap:anywhere}
 
 #folder-query[hidden]{display:none!important}
+
+#drives{border-bottom:1px solid #d8e6e0;padding:14px 0 20px}
+#disk,#layout{width:100%;font-size:14px;margin:8px 0}
+#drives label{font-weight:600}#drives p,#pager{font-size:14px}
+#pager button{font-size:14px;padding:8px 12px}
+#choose-local{background:#106a57;color:white}
+[hidden]{display:none!important}

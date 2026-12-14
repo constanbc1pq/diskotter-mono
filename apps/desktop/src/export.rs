@@ -8,48 +8,11 @@ use std::{
 type Result<T> = std::result::Result<T, &'static str>;
 
 #[cfg(windows)]
-fn disk(path: &Path) -> Result<u32> {
-    use std::{
-        os::windows::{fs::MetadataExt, process::CommandExt},
-        path::{Component, Prefix},
-    };
-    let Some(Component::Prefix(p)) = path.components().next() else {
-        return Err("unknown_disk");
-    };
-    let letter = match p.kind() {
-        Prefix::Disk(d) | Prefix::VerbatimDisk(d) if d.is_ascii_alphabetic() => d as char,
-        _ => return Err("unknown_disk"),
-    };
-    for part in path.ancestors() {
-        if part
-            .symlink_metadata()
-            .map_err(|_| "unknown_disk")?
-            .file_attributes()
-            & 0x400
-            != 0
-        {
-            return Err("unknown_disk");
-        }
-    }
-    // Pass a validated drive letter only. No path, filename or user script enters PowerShell.
-    let root = std::env::var_os("SystemRoot").ok_or("unknown_disk")?;
-    let cmd = Path::new(&root).join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
-    let script=format!("$ErrorActionPreference='Stop'; $d=@(Get-Partition -DriveLetter {letter} | Get-Disk); if($d.Count -ne 1 -or $d[0].BusType -notin @('USB','SATA','ATA','NVMe','SD','MMC','SAS')){{exit 2}}; $d[0].Number");
-    let out = std::process::Command::new(cmd)
-        .creation_flags(0x08000000)
-        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
-        .output()
-        .map_err(|_| "unknown_disk")?;
-    if !out.status.success() {
-        return Err("unknown_disk");
-    }
-    String::from_utf8_lossy(&out.stdout)
-        .trim()
-        .parse()
-        .map_err(|_| "unknown_disk")
+pub(crate) fn disk(path: &Path) -> Result<u32> {
+    diskotter_winread::disk_number(path).map_err(|_| "unknown_disk")
 }
 #[cfg(not(windows))]
-fn disk(_: &Path) -> Result<u32> {
+pub(crate) fn disk(_: &Path) -> Result<u32> {
     Err("windows_only")
 }
 
@@ -72,7 +35,8 @@ pub fn save(job: &Job, layout: usize, mut items: Vec<usize>, dir: &Path) -> Resu
     let entries = &layouts.get(layout).ok_or("invalid_selection")?.candidates;
     job.confirm_source()?;
     let target = dir.canonicalize().map_err(|_| "invalid_folder")?;
-    if !target.is_dir() || disk(&target)? == disk(&job.path)? {
+    let destination = disk(dir)?;
+    if !target.is_dir() || disk(&target)? != destination || destination == job.source_disk()? {
         return Err("same_disk");
     }
     items.sort_unstable();
@@ -90,10 +54,16 @@ pub fn save(job: &Job, layout: usize, mut items: Vec<usize>, dir: &Path) -> Resu
     job.check()?;
     let folder = target.join(format!("DiskOtter-{}", uuid::Uuid::new_v4()));
     job.confirm_source()?;
+    if disk(&target)? != destination {
+        return Err("unknown_disk");
+    }
     std::fs::create_dir(&folder).map_err(|_| "cannot_create")?;
     for &i in &items {
         job.check()?;
         let entry = &entries[i];
+        if disk(&folder)? != destination {
+            return Err("unknown_disk");
+        }
         let mut part = tempfile::NamedTempFile::new_in(&folder).map_err(|_| "cannot_create")?;
         entry
             .stream(job, |b| job.check().is_ok() && part.write_all(b).is_ok())
@@ -114,6 +84,9 @@ pub fn save(job: &Job, layout: usize, mut items: Vec<usize>, dir: &Path) -> Resu
             return Err("verify_failed");
         }
         job.check()?;
+        if disk(&folder)? != destination {
+            return Err("unknown_disk");
+        }
         part.persist_noclobber(folder.join(safe_leaf(i, &entry.name)))
             .map_err(|_| "cannot_commit")?;
     }

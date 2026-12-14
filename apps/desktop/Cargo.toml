@@ -18,3 +18,4 @@ diskotter-ntfs = { path = "../../crates/ntfs" }
 sha2 = "0.10"
 tempfile = "3"
 fs2 = "0.4"
+diskotter-winread = { path = "../../crates/winread" }
