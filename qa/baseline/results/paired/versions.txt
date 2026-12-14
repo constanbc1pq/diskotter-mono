@@ -1,0 +1,10 @@
+rustc 1.94.1 (e408947bf 2026-03-25)
+ffmpeg version 9.0.1 Copyright (c) 2000-2026 the FFmpeg developers
+PhotoRec 7.2, Data Recovery Utility, February 2024
+Christophe GRENIER <grenier@cgsecurity.org>
+https://www.cgsecurity.org
+
+Version: 7.2
+Compiler: GCC 4.2
+ext2fs lib: none, ntfs lib: none, ewf lib: none, libjpeg: none, curses lib: ncurses 6.0, zlib: 1.2.12
+iconv support: yes

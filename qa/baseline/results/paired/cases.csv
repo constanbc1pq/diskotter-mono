@@ -1,0 +1,43 @@
+id,group,moov,block_bytes,seed,originals,rust_exact,rust_output,rust_unmatched,rust_unmatched_decodable,photorec_exact,photorec_output,photorec_unmatched,photorec_unmatched_decodable,rust_status
+linear-1,linear,front,32768,43027,1,1,1,0,0,1,1,0,0,2 candidate
+two-1,two,front,32768,43028,2,2,2,0,0,0,2,2,0,2 candidate / 3 candidate
+shuffle-1,shuffle,front,32768,43029,1,1,1,0,0,0,1,1,0,77 candidate
+erase-1,erase,front,32768,43030,1,0,0,0,0,0,1,1,0,13 reject no_match
+nometa-1,nometa,front,32768,43031,1,0,0,0,0,0,1,1,0,116 reject tail_moov_missing_or_ambiguous
+ambiguous-1,ambiguous,front,32768,43032,1,0,0,0,0,0,1,1,0,6 reject ambiguous
+bitflip-1,bitflip,front,32768,43033,1,0,1,1,0,0,1,1,0,83 candidate
+linear-2,linear,front,65536,43128,1,1,1,0,0,1,1,0,0,2 candidate
+two-2,two,front,65536,43129,2,2,2,0,0,0,2,2,0,2 candidate / 3 candidate
+shuffle-2,shuffle,front,65536,43130,1,1,1,0,0,0,1,1,0,45 candidate
+erase-2,erase,front,65536,43131,1,0,0,0,0,0,1,1,0,15 reject no_match
+nometa-2,nometa,front,65536,43132,1,0,0,0,0,0,1,1,0,27 reject tail_moov_missing_or_ambiguous
+ambiguous-2,ambiguous,front,65536,43133,1,0,0,0,0,0,0,0,0,55 reject ambiguous
+bitflip-2,bitflip,front,65536,43134,1,0,1,1,0,0,1,1,0,36 candidate
+linear-3,linear,front,131072,43229,1,1,1,0,0,1,1,0,0,2 candidate
+two-3,two,front,131072,43230,2,2,2,0,0,0,2,2,0,2 candidate / 3 candidate
+shuffle-3,shuffle,front,131072,43231,1,1,1,0,0,0,1,1,0,14 candidate
+erase-3,erase,front,131072,43232,1,0,0,0,0,0,1,1,0,4 reject no_match
+nometa-3,nometa,front,131072,43233,1,0,0,0,0,0,1,1,0,27 reject tail_moov_missing_or_ambiguous
+ambiguous-3,ambiguous,front,131072,43234,1,0,0,0,0,0,0,0,0,29 reject ambiguous
+bitflip-3,bitflip,front,131072,43235,1,0,1,1,0,0,1,1,0,11 candidate
+linear-4,linear,tail,32768,43330,1,1,1,0,0,1,1,0,0,2 candidate
+two-4,two,tail,32768,43331,2,2,2,0,0,0,2,2,0,2 candidate / 3 candidate
+shuffle-4,shuffle,tail,32768,43332,1,1,1,0,0,0,1,1,0,62 candidate
+erase-4,erase,tail,32768,43333,1,0,0,0,0,0,1,1,0,2 reject no_match
+nometa-4,nometa,tail,32768,43334,1,0,0,0,0,0,0,0,0,114 reject tail_moov_missing_or_ambiguous
+ambiguous-4,ambiguous,tail,32768,43335,1,0,0,0,0,0,1,1,0,85 reject ambiguous
+bitflip-4,bitflip,tail,32768,43336,1,0,1,1,0,0,0,0,0,120 candidate
+linear-5,linear,tail,65536,43431,1,1,1,0,0,1,1,0,0,2 candidate
+two-5,two,tail,65536,43432,2,2,2,0,0,0,2,2,0,2 candidate / 3 candidate
+shuffle-5,shuffle,tail,65536,43433,1,1,1,0,0,0,0,0,0,52 candidate
+erase-5,erase,tail,65536,43434,1,0,0,0,0,0,1,1,0,36 reject no_match
+nometa-5,nometa,tail,65536,43435,1,0,0,0,0,0,0,0,0,60 reject tail_moov_missing_or_ambiguous
+ambiguous-5,ambiguous,tail,65536,43436,1,0,0,0,0,0,0,0,0,50 reject ambiguous
+bitflip-5,bitflip,tail,65536,43437,1,0,1,1,0,0,1,1,0,10 candidate
+linear-6,linear,tail,131072,43532,1,1,1,0,0,1,1,0,0,2 candidate
+two-6,two,tail,131072,43533,2,2,2,0,0,0,2,2,0,2 candidate / 3 candidate
+shuffle-6,shuffle,tail,131072,43534,1,1,1,0,0,0,1,1,0,19 candidate
+erase-6,erase,tail,131072,43535,1,0,0,0,0,0,1,1,0,14 reject no_match
+nometa-6,nometa,tail,131072,43536,1,0,0,0,0,0,1,1,0,8 reject tail_moov_missing_or_ambiguous
+ambiguous-6,ambiguous,tail,131072,43537,1,0,0,0,0,0,0,0,0,26 reject ambiguous
+bitflip-6,bitflip,tail,131072,43538,1,0,1,1,0,0,1,1,0,22 candidate

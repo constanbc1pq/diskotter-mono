@@ -1,0 +1,37 @@
+id,resolution,bytes,block_bytes,seed,moov,state,candidates,matching_size_log,try32,try64,try128
+640x360-0-32768,640x360,462796,32768,85264,front,abstain,0,42 reject too_few_anchors,42 reject too_few_anchors,21 reject no_match,
+640x360-0-65536,640x360,462796,65536,85296,front,abstain,0,78 reject too_few_anchors,156 reject too_few_anchors,78 reject too_few_anchors,39 reject no_match
+640x360-0-131072,640x360,462796,131072,85360,front,exact,1,20 candidate,80 reject too_few_anchors,40 reject too_few_anchors,20 candidate
+640x360-1-32768,640x360,489891,32768,85291,front,exact,1,6 candidate,6 candidate,3 reject no_match,
+640x360-1-65536,640x360,489891,65536,85323,front,exact,1,52 candidate,104 candidate,52 candidate,26 reject no_match
+640x360-1-131072,640x360,489891,131072,85387,front,exact,1,4 candidate,16 candidate,8 candidate,4 candidate
+640x360-2-32768,640x360,564688,32768,85318,tail,exact,1,150 candidate,150 candidate,75 reject no_match,
+640x360-2-65536,640x360,564688,65536,85350,tail,exact,1,76 candidate,152 candidate,76 candidate,38 reject no_match
+640x360-2-131072,640x360,564688,131072,85414,tail,exact,1,24 candidate,96 candidate,48 candidate,24 candidate
+640x360-3-32768,640x360,524241,32768,85345,tail,exact,1,81 candidate,81 candidate,,
+640x360-3-65536,640x360,524241,65536,85377,tail,exact,1,126 candidate,252 candidate,126 candidate,63 reject tail_moov_missing_or_ambiguous
+640x360-3-131072,640x360,524241,131072,85441,tail,exact,1,51 candidate,204 candidate,102 candidate,51 candidate
+1280x720-0-32768,1280x720,1574735,32768,85493,front,abstain,0,150 reject too_few_anchors,150 reject too_few_anchors,75 reject no_match,
+1280x720-0-65536,1280x720,1574735,65536,85525,front,abstain,0,81 reject too_few_anchors,162 reject too_few_anchors,81 reject too_few_anchors,
+1280x720-0-131072,1280x720,1574735,131072,85589,front,abstain,0,34 reject too_few_anchors,136 reject too_few_anchors,68 reject too_few_anchors,34 reject too_few_anchors
+1280x720-1-32768,1280x720,1686566,32768,85520,front,abstain,0,224 reject too_few_anchors,224 reject too_few_anchors,112 reject no_match,56 reject no_match
+1280x720-1-65536,1280x720,1686566,65536,85552,front,exact,1,17 candidate,34 reject too_few_anchors,17 candidate,
+1280x720-1-131072,1280x720,1686566,131072,85616,front,exact,1,7 candidate,28 reject too_few_anchors,14 candidate,7 candidate
+1280x720-2-32768,1280x720,1944967,32768,85547,tail,abstain,0,110 reject too_few_anchors,110 reject too_few_anchors,55 reject no_match,
+1280x720-2-65536,1280x720,1944967,65536,85579,tail,exact,1,56 candidate,112 reject too_few_anchors,56 candidate,28 reject tail_moov_missing_or_ambiguous
+1280x720-2-131072,1280x720,1944967,131072,85643,tail,exact,1,21 candidate,84 reject too_few_anchors,42 candidate,21 candidate
+1280x720-3-32768,1280x720,1769265,32768,85574,tail,abstain,0,95 reject too_few_anchors,95 reject too_few_anchors,,
+1280x720-3-65536,1280x720,1769265,65536,85606,tail,exact,1,70 candidate,140 reject too_few_anchors,70 candidate,35 reject no_match
+1280x720-3-131072,1280x720,1769265,131072,85670,tail,exact,1,6 candidate,24 reject too_few_anchors,12 candidate,6 candidate
+1920x1080-0-32768,1920x1080,3113352,32768,85722,front,abstain,0,235 reject too_few_anchors,235 reject too_few_anchors,,
+1920x1080-0-65536,1920x1080,3113352,65536,85754,front,abstain,0,122 reject too_few_anchors,244 reject too_few_anchors,122 reject too_few_anchors,61 reject no_match
+1920x1080-0-131072,1920x1080,3113352,131072,85818,front,exact,1,5 candidate,20 reject too_few_anchors,10 reject too_few_anchors,5 candidate
+1920x1080-1-32768,1920x1080,3335974,32768,85749,front,abstain,0,107 reject too_few_anchors,107 reject too_few_anchors,,
+1920x1080-1-65536,1920x1080,3335974,65536,85781,front,exact,1,70 candidate,140 reject too_few_anchors,70 candidate,35 reject no_match
+1920x1080-1-131072,1920x1080,3335974,131072,85845,front,exact,1,52 candidate,208 reject too_few_anchors,104 candidate,52 candidate
+1920x1080-2-32768,1920x1080,3873498,32768,85776,tail,abstain,0,246 reject too_few_anchors,246 reject too_few_anchors,123 reject tail_moov_missing_or_ambiguous,
+1920x1080-2-65536,1920x1080,3873498,65536,85808,tail,exact,1,90 candidate,180 reject too_few_anchors,90 candidate,45 reject no_match
+1920x1080-2-131072,1920x1080,3873498,131072,85872,tail,exact,1,26 candidate,104 reject too_few_anchors,52 candidate,26 candidate
+1920x1080-3-32768,1920x1080,3490692,32768,85803,tail,abstain,0,81 reject too_few_anchors,81 reject too_few_anchors,,
+1920x1080-3-65536,1920x1080,3490692,65536,85835,tail,exact,1,60 candidate,120 reject too_few_anchors,60 candidate,30 reject no_match
+1920x1080-3-131072,1920x1080,3490692,131072,85899,tail,exact,1,13 candidate,52 reject too_few_anchors,26 candidate,13 candidate
