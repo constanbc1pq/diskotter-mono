@@ -172,6 +172,47 @@ async fn preview(
     .await
     .map_err(|_| "worker_failed")?
 }
+/// Bounded, hash-verified preview for the selected candidate. No path
+/// protocol, local HTTP listener or on-disk preview cache is exposed.
+#[tauri::command]
+async fn preview_media(
+    id: String,
+    layout: usize,
+    item: usize,
+    jobs: State<'_, Jobs>,
+) -> Result<tauri::ipc::Response, &'static str> {
+    let j = jobs.find(&id)?;
+    let bytes = tauri::async_runtime::spawn_blocking(move || {
+        let data = j.results()?;
+        let f = data
+            .get(layout)
+            .and_then(|l| l.candidates.get(item))
+            .ok_or("invalid_selection")?;
+        let len = f.length.parse::<usize>().map_err(|_| "invalid_size")?;
+        if len == 0 || len > 16 << 20 {
+            return Err("preview_limit");
+        }
+        let head = f.preview(&*j).map_err(|_| "read_error")?;
+        if !head.starts_with(&[255, 216, 255]) && head.get(4..8) != Some(b"ftyp") {
+            return Err("invalid_selection");
+        }
+        let mut bytes = Vec::with_capacity(len);
+        f.stream(&*j, |b| {
+            if j.check().is_err() || b.len() > len - bytes.len() {
+                return false;
+            }
+            bytes.extend_from_slice(b);
+            true
+        })
+        .map_err(|_| "source_changed")?;
+        j.check()?;
+        Ok::<_, &'static str>(bytes)
+    })
+    .await
+    .map_err(|_| "worker_failed")??;
+    jobs.find(&id)?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
 #[tauri::command]
 async fn save_candidates(
     id: String,
@@ -245,6 +286,7 @@ fn main() {
             change_folder,
             progress,
             preview,
+            preview_media,
             save_candidates,
             close_job
         ])

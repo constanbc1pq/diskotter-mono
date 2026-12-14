@@ -207,7 +207,20 @@ function discard(){
  if(mode==='folder')el('choose').textContent='Open disk image'
  clearResults()
 }
+let objectURL
+function clearMedia(){
+ if(objectURL)URL.revokeObjectURL(objectURL)
+ objectURL=null
+ el('visual').hidden=true
+ el('media').replaceChildren()
+ el('visual-msg').textContent=''
+}
+for(const btn of document.querySelectorAll('[data-at]'))btn.onclick=()=>{
+ const v=el('media').querySelector('video')
+ if(v&&Number.isFinite(v.duration))v.currentTime=Number(btn.dataset.at)*v.duration
+}
 function clearResults(){
+ clearMedia()
  search=null
  previewGeneration++
  el('files').hidden=true
@@ -228,10 +241,11 @@ function renderSearch(out){
  }
  search=out
  el('files').hidden=false
- out.layouts.forEach((v,i)=>el('layout').add(new Option((v.candidates[0]?.origin==='silent_avc_excerpt_unverified'?'Partial AVC · no audio or timeline':mode==='fragments'?'AVC · decode unverified':mode==='card'?(i===0?'Current card files':'Possible older card layout '+i):v.candidates[0]?.origin==='anonymous_content'?'Anonymous · contiguous content':mode==='formatted'?'Earlier layout '+(i+1):mode==='folder'?'Selected folder':'Deleted records')+' · Partition @ '+v.volume_offset+' · '+v.cluster_bytes+' B clusters'+(mode==='card'||v.table_offset==='0'?'':' · MFT @ '+v.table_offset),String(i))))
+ out.layouts.forEach((v,i)=>el('layout').add(new Option((v.candidates[0]?.origin==='silent_avc_excerpt_unverified'?'Partial AVC · no audio or timeline':mode==='fragments'?'AVC · check individual results':mode==='card'?(i===0?'Current card files':'Possible older card layout '+i):v.candidates[0]?.origin==='anonymous_content'?'Anonymous · contiguous content':mode==='formatted'?'Earlier layout '+(i+1):mode==='folder'?'Selected folder':'Deleted records')+' · Partition @ '+v.volume_offset+' · '+v.cluster_bytes+' B clusters'+(mode==='card'||v.table_offset==='0'?'':' · MFT @ '+v.table_offset),String(i))))
  changeLayout()
 }
 function changeLayout(){
+ clearMedia()
  previewGeneration++
  picked.clear()
  el('filter').value=''
@@ -242,6 +256,9 @@ function changeLayout(){
  const where=mode==='folder'?scopeDescription()+'\n':''
  el('report').textContent=where+(search.skipped_partitions?search.skipped_partitions+' partitions unread. ':'')+(layout.limited?'Partial results · scan limit reached. ':'')+layout.withheld+' records withheld due to conflicts, gaps or unsupported mappings.'
  if(!layout.candidates.length&&mode==='folder')el('resultMsg').textContent='No verified matches in this scope. Change the folder or use Deleted files for an independent search including orphans.'
+ el('category').value=''
+ el('origin').replaceChildren(new Option('All recovery methods',''))
+ for(const key of new Set(files().map(f=>f.origin)))el('origin').add(new Option(key.replaceAll('_',' '),key))
  const folders=new Set(files().map(folderOf))
  el('folder').replaceChildren(new Option('All folders',''))
  for(const folder of [...folders].sort())el('folder').add(new Option(folder==='?'?'No verified path':folder,folder))
@@ -257,6 +274,13 @@ let page=0
 const perPage=100
 el('back').onclick=()=>{page--;refresh(true)}
 el('next').onclick=()=>{page++;refresh(true)}
+function category(name){
+ if(/\.lrv$|(?:^|[_.-])proxy[_.-]/i.test(name))return 'proxy'
+ if(/\.(mp4|mov|m4v|avi|mkv|h264|mts)$/i.test(name))return 'video'
+ if(/\.(jpg|jpeg|png|tif|tiff|heic|dng|cr2)$/i.test(name))return 'photo'
+ if(/\.(docx?|xlsx?|pptx?|pdf|txt|rtf|csv)$/i.test(name))return 'document'
+ return 'other'
+}
 function refresh(keep=false){
  if(keep!==true)page=0
  if(!search)return
@@ -265,6 +289,8 @@ function refresh(keep=false){
  visible=[]
  files().forEach((file,i)=>{
    if(folder&&folderOf(file)!==folder)return
+   if(el('origin').value&&file.origin!==el('origin').value)return
+   if(el('category').value&&category(file.name)!==el('category').value)return
    if(!(file.path||file.name).toLowerCase().includes(q))return
    visible.push(i)
  })
@@ -284,6 +310,9 @@ function refresh(keep=false){
    check.checked=picked.has(i)
    check.onchange=()=>{if(check.checked)picked.add(i);else picked.delete(i);totals()}
    btn.textContent=(mode==='card'?(file.origin.includes('deleted')?'[Deleted] ':file.origin==='previous_card_layout_guess'?'[Historical guess] ':'[Live] '):'')+(file.path||((file.origin==='anonymous_content'?'No original name · ':'Orphan · ')+file.name))
+   if(file.origin==='avc_decode_failed')btn.textContent='[Decode failed] '+file.name
+   if(file.origin==='avc_decoded_origin_unverified')btn.textContent='[Decoded] '+file.name
+   if(category(file.name)==='proxy')btn.textContent='[Possible proxy] '+btn.textContent
    btn.onclick=()=>preview(i)
    size.textContent=Number(file.length).toLocaleString()+' B'
    row.append(check,btn,size)
@@ -295,6 +324,9 @@ function refresh(keep=false){
 async function preview(item){
  if(!current||busy)return
  const g=++previewGeneration
+ clearMedia()
+ el('preview').hidden=false
+ el('preview').textContent='Reading selected file…'
  const f=files()[item]
  const reply=await invoke('preview',{id:current.id,layout:layoutIndex(),item}).catch(()=>null)
  if(g!==previewGeneration)return
@@ -306,8 +338,30 @@ async function preview(item){
  const evidence=reply.evidence
  const detail=[evidence.format,evidence.result.replaceAll('_',' '),evidence.dimensions?.join(' × '),evidence.thumbnail?'Embedded image present':'',...evidence.tracks.map(t=>t.codec+' '+(Number(t.duration_ms)/1000).toFixed(2)+' s')].filter(Boolean).join(' · ')
  el('preview').textContent=detail+'\n'+f.origin.replaceAll('_',' ')+' · record '+f.record_id+'\nSHA-256 '+f.sha256+'\n\nFirst '+data.length+' bytes\n'+text+'\n\nHex header\n'+hex
+ if(!['image_decoded','index_checked'].includes(evidence.result)||!current)return
+ el('visual').hidden=false
+ const msg=el('visual-msg')
+ if(Number(f.length)>16777216){msg.textContent='Media preview is limited to 16 MiB. Review a separate copy for larger files.';return}
+ const payload=await invoke('preview_media',{id:current.id,layout:layoutIndex(),item}).catch(()=>null)
+ if(g!==previewGeneration)return
+ if(!payload){msg.textContent='The bytes could not be verified. Reopen the source.';return}
+ const photo=evidence.result==='image_decoded'
+ const media=document.createElement(photo?'img':'video')
+ media.oncontextmenu=e=>e.preventDefault()
+ if(!photo){
+   media.setAttribute('controlsList','nodownload noremoteplayback')
+   media.controls=true
+   media.muted=true
+   media.preload='metadata'
+ }else media.alt='Selected JPEG preview'
+ media.onerror=()=>{if(g===previewGeneration)msg.textContent='Unable to display the copy. The decoder may be unavailable.'}
+ objectURL=URL.createObjectURL(new Blob([payload],{type:photo?'image/jpeg':'video/mp4'}))
+ media.src=objectURL
+ el('media').replaceChildren(media)
+ el('seek').hidden=photo
+ msg.textContent=photo?'JPEG decoded from the selected bytes.':'Check several points. Playback alone cannot verify the original clip.'
 }
-el('folder').onchange=refresh
+el('origin').onchange=el('category').onchange=el('folder').onchange=refresh
 el('filter').oninput=refresh
 el('layout').onchange=changeLayout
 el('all').onchange=()=>{

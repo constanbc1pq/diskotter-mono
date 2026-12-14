@@ -1,15 +1,20 @@
 # DiskOtter
 
-An early read-only workspace for disk images and video copies. Rust supplies the native engine and the WebAssembly checker. Development builds only. Keep an untouched copy of every source and work on complete, stable images.
+DiskOtter is a local Rust recovery preview for Windows x64. Keep an untouched source. Use disposable test media or stable sector images. The Windows development executable is unsigned, requires WebView2 and has no live checkout. Hardware compatibility and recovery rates are unverified.
 
-|Input|Available today|
-|---|---|
-|MP4 or MOV copy|Check regular AVC track tables and sample offsets. No decode or repair guarantee.|
-|Card image|Read windows, inspect a header signature and detect incomplete reads.|
-|NTFS folder scan|Select a directory in an image before examining deleted content. Include subfolders by default or scan the current level only.|
-|NTFS deletion|Find remaining file records, check allocation conflicts, use sequence numbers for parent paths and show orphans.|
-|NTFS quick format|Look for up to three independent prior layouts with intact historical file tables in the first 512 MiB.|
-|Desktop candidate list|Filter by name and directory, inspect the first bytes, and select files. Windows has an experimental separate-disk copy flow.|
+## Windows workflows
+
+* **Deleted files** → **Refresh disks**. Choose every eligible NTFS partition on one physical disk, a single partition or a complete sector image. Check the disk number and letter before granting read access.
+* **Scan a folder** → **Choose Windows folder**. Select an existing local NTFS directory below the root. **Include subfolders** defaults to on. Changing the depth revokes the old selection. A scan reads volume metadata and limits candidate content reads to verified paths. For an absent or recreated directory, run an independent volume search and inspect unassigned results.
+* **Quick format** checks the first 512 MiB of a readable NTFS partition for up to three surviving historical tables. Contiguous JPEG and indexed MP4 data in free space appear separately with generated names.
+* **Cards & imaging** can make a full image of an eligible USB, SD or MMC disk. A .partial file preserves a verified prefix on another physical disk. Reselect the same source and destination folder to compare the prefix and continue. A read error pauses the job, and failed read-back leaves the image incomplete. Do not repeatedly retry an unstable source.
+* Reopen a card image for FAT32 or exFAT. Current records, deleted chains and potential earlier filesystem layouts are separated. Deleted FAT32 chains may be contiguous guesses. Long names, the exFAT valid length and allocation bitmap are checked.
+* **Video fragments** looks for AVC tracks in the first 128 MiB of a small image. It needs a surviving index. Silent H.264 excerpts start at independent frames after a gap and have no original sound or timestamps. They are separate from MP4 candidates.
+* **Video copy** checks track tables. Optionally point DISKOTTER_FFMPEG to an absolute path to a trusted compatible local FFmpeg binary with the fd input protocol. This enables a separate, time-limited process for a video copy and for reconstructed candidates up to 32 MiB. The decoder is not bundled. Missing support leaves playback unverified.
+
+The UI process never accepts a device path from JavaScript. Windows enumerates healthy direct disks, excludes boot and system media and resolves an opaque selection in native code. The separate reader requests elevation and a per-job confirmation, then rechecks the disk and volume extents. Selecting a folder binds its drive, NTFS record, sequence and path. Reparse points and ambiguous devices are rejected. The optional DISKOTTER_TEST_VOLUME_ID environment variable narrows access to a volume UUID and disables full-device imaging. Clearing it restores interactive selection.
+
+Candidate previews include file signatures, local structure checks and up to 16 MiB of selected media. Save at most 1,000 candidates per batch to another physical drive. The client creates a sanitized hierarchy, reads back each temporary copy and commits without replacing an existing file. Retry the same scan, selection and destination to recheck and reuse completed copies. Keep output away from the original medium as well as the image. DiskOtter cannot infer the original physical drive from a standalone image.
 
 ## Run locally
 
@@ -19,11 +24,16 @@ Use stable Rust, Python 3 and a desktop with Tauri 2 platform dependencies. The 
 cargo run --locked --manifest-path apps/desktop/Cargo.toml
 ```
 
-Choose a regular IMG, DD or RAW image with a sector-aligned length. Normal builds use the image picker by default. Native folder access is limited to the Windows test setup below. Use complete images only. A raw image cannot reliably distinguish unmarked acquisition gaps from valid zeros. The dedicated CLI deleted-file command accepts a JSON array of known [offset, length] byte gaps as an optional second input.
+Choose a regular, sector-aligned IMG, DD or RAW image. A raw copy cannot distinguish zeroes inserted by an external imaging tool from original zeroes. Export is disabled outside Windows. CLI manifests contain private names and hashes, so keep them local.
 
 ```sh
 cargo build --locked -p diskotter
 cargo run --locked -p diskotter -- inspect clip.mp4
+cargo run --locked -p diskotter -- verify-media clip.mp4
+cargo run --locked -p diskotter -- check-file document.docx
+cargo run --locked -p diskotter -- card-files copy.img
+cargo run --locked -p diskotter -- card-layouts copy.img
+cargo run --locked -p diskotter -- video-fragments copy.img
 cargo run --locked -p diskotter -- ntfs-index copy.img
 cargo run --locked -p diskotter -- ntfs-deleted copy.img
 cargo run --locked -p diskotter -- ntfs-folders copy.img
@@ -34,15 +44,7 @@ cargo run --locked -p diskotter -- ntfs-formatted copy.img
 
 Use **Scan a folder**, open a complete image, and select an existing folder. The folder name is volume-relative in the CLI. Use the exact spelling returned by ntfs-folders. Scope is checked against parent references and record sequence numbers before reading nonresident content. The MFT, its resident data and the allocation bitmap remain volume-wide. A paired recycle record contributes a historical path hint. Orphans stay in the separate Deleted files flow. Changing the folder or depth clears prior selections.
 
-Index and candidate manifests are private local output. They include paths and hashes. Keep them out of public logs and source control. Current NTFS limits include a self-contained MFT mapping up to 64 MiB, ordinary default streams, up to 8 GiB of content hashing per search and the first supported partition. The tool may decline entire unsupported layouts. Allocation checks cannot prove the content has never changed.
-
-Windows copy-out is experimental. Select a folder on a separate physical disk from the image and the original medium. The build checks local disk identity for the image and selected directory, checks space, creates a fresh batch folder, uses flat prefixed names and compares the written bytes against the candidate hash before committing each copy. Previously committed copies survive cancellation. The check cannot identify the original physical device from an image alone. Real disk identity and copy-out validation are pending. Export is disabled on other platforms.
-
-## Windows folder pilot
-
-Only for authorized, disposable test media. The native option is hidden unless DISKOTTER_TEST_VOLUME_ID contains a single allowed test volume GUID (UUID only). No real device is used by the smoke test. In **Scan a folder** use **Choose Windows folder**, pick a directory on that non-system NTFS test volume, verify the displayed location and select the recursion setting. Other directories are never offered in this job. The reader does not request or grant elevated rights. Missing permissions or unsupported source identity require an image instead.
-
-A separate process opens one volume by its allowlisted GUID for bounded reads with sector-aligned buffers. The desktop verifies a simple local partition, rejects boot/system disks and reparse points, and matches the selected folder against the record number, sequence and relative path. The preview retains the existing 64 MiB MFT limit. Some live NTFS layouts are outside these limits. Concurrent changes can invalidate any result. Only image fixtures have been exercised. Do not rely on this preview for physical recovery or live export.
+Recovery streams the MFT in bounded windows up to 2 GiB or two million records. Recovery accepts ordinary unnamed streams, caps hashing at 8 GiB per search and limits listings to 20,000 candidates per layout. Unsupported records can be omitted. The independent ntfs-index diagnostic retains a 64 MiB table limit. For raw images, the CLI starts at the first supported partition. The Windows disk picker can address multiple NTFS partitions. Live disks can change during a scan. Hashes verify the bytes copied, not the original file.
 
 ## Build the offline checker
 
@@ -66,4 +68,9 @@ python3 qa/desktop_fixtures.py
 cargo run --locked --manifest-path apps/desktop/Cargo.toml -- --smoke-test
 ```
 
-The smoke harness is debug-only and uses generated regular files. It opens five workspaces, checks a video report, surveys a card and previews a candidate from each NTFS mode. See [evidence](evidence/), the [synthetic test corpus](qa/ntfs/README.md) and [field requirements](docs/field-gates.md). Synthetic results do not estimate real recovery rates. No live acquisition, signing, commercial service, public site or device compatibility claim is included.
+The smoke harness is debug-only and uses generated regular files. It opens six workspaces, checks a video report, surveys a card and previews a candidate from each NTFS mode. See [evidence](evidence/), the [synthetic test corpus](qa/ntfs/README.md) and [field requirements](docs/field-gates.md). Synthetic results do not estimate real recovery rates. No live acquisition, signing, commercial service, public site or device compatibility claim is included.
+
+
+Windows CI separately creates a disposable VHD and checks directory identity, a read-only broker session and export from a generated image across virtual disks. The test uses a test-only process launcher, a test volume allowlist and virtual destination checks. A real UAC prompt, two independent devices, removal during I/O, power interruption and signed installer testing remain field work.
+
+The delivery and orders crates implement local eligibility rules, Ed25519 receipts, integrity checks and a SQLite sandbox ledger. The ledger starts with new orders disabled and has no production provider or keys. See [the engineering evidence](docs/preview-evidence.md).

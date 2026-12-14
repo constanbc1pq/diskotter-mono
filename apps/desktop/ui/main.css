@@ -21,3 +21,8 @@ section{min-width:0}#files{padding:20px}select,input[type=search]{min-width:0;bo
 #pager button{font-size:14px;padding:8px 12px}
 #choose-local{background:#106a57;color:white}
 [hidden]{display:none!important}
+
+#visual{margin:16px 0}#media img,#media video{display:block;max-width:100%;max-height:320px;margin:auto;background:#0d2321;border-radius:10px}
+#seek{text-align:center}#visual-msg{font-size:14px;line-height:1.5}
+.filters{flex-wrap:wrap;margin-bottom:10px}.filters>*{min-width:130px;max-width:100%;width:100%}
+#rows .row>button{overflow-wrap:anywhere}#preview{overflow-wrap:anywhere}

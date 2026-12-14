@@ -4,7 +4,7 @@ use super::{Report, Status};
 use serde::Serialize;
 use std::{
     fs::File,
-    io::{Read, Seek},
+    io::{Read, Seek, Write},
     path::PathBuf,
     process::{Command, Stdio},
     time::{Duration, Instant},
@@ -18,7 +18,24 @@ pub struct Decode {
     pub audio_tracks: usize,
     pub elapsed_ms: u64,
 }
-pub fn verify(mut file: File, report: &Report, active: impl Fn() -> bool) -> Decode {
+pub fn verify(file: File, report: &Report, active: impl Fn() -> bool) -> Decode {
+    run(Some(file), None, report, active)
+}
+/// Stream only checked, bounded bytes to the isolated decoder. Move a tail
+/// index in memory so a non-seekable pipe works without creating a temp file.
+pub fn memory(bytes: Vec<u8>, active: impl Fn() -> bool) -> Decode {
+    let data = super::remux::fast_start(&bytes).unwrap_or(bytes);
+    let parsed = super::inspect(data.len() as u64, |o, n| {
+        Some(data.get(o as usize..o as usize + n)?.to_vec())
+    });
+    run(None, Some(data), &parsed.report, active)
+}
+fn run(
+    mut file: Option<File>,
+    payload: Option<Vec<u8>>,
+    report: &Report,
+    active: impl Fn() -> bool,
+) -> Decode {
     let mut video = report.tracks.iter().filter(|t| t.kind == "video");
     let mut result = Decode {
         status: "unchecked",
@@ -30,7 +47,7 @@ pub fn verify(mut file: File, report: &Report, active: impl Fn() -> bool) -> Dec
     if report.checks.structure != Status::StructureReadable
         || result.expected_frames == 0
         || video.next().is_some()
-        || file.rewind().is_err()
+        || file.as_mut().is_some_and(|f| f.rewind().is_err())
     {
         return result;
     }
@@ -61,7 +78,7 @@ pub fn verify(mut file: File, report: &Report, active: impl Fn() -> bool) -> Dec
             "-threads",
             "1",
             "-protocol_whitelist",
-            "fd",
+            if file.is_some() { "fd" } else { "pipe" },
             "-f",
             "mov",
             "-enable_drefs",
@@ -69,7 +86,7 @@ pub fn verify(mut file: File, report: &Report, active: impl Fn() -> bool) -> Dec
             "-use_absolute_path",
             "0",
             "-i",
-            "fd:",
+            if file.is_some() { "fd:" } else { "pipe:0" },
             "-map",
             "0:v:0",
             "-map",
@@ -82,13 +99,17 @@ pub fn verify(mut file: File, report: &Report, active: impl Fn() -> bool) -> Dec
             "null",
             "-",
         ])
-        .stdin(file)
+        .stdin(file.map(Stdio::from).unwrap_or_else(Stdio::piped))
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let start = Instant::now();
     let Ok(mut child) = cmd.spawn() else {
         return result;
     };
+    let writer = payload.map(|data| {
+        let mut input = child.stdin.take().unwrap();
+        std::thread::spawn(move || input.write_all(&data).is_ok())
+    });
     let stdout = child.stdout.take().unwrap();
     let mut stderr = child.stderr.take().unwrap();
     let progress = std::thread::spawn(move || {
@@ -114,7 +135,8 @@ pub fn verify(mut file: File, report: &Report, active: impl Fn() -> bool) -> Dec
         }
     };
     let output = progress.join().unwrap_or_default();
-    let errors = errors.join().unwrap_or(true);
+    let input_ok = writer.is_none_or(|w| w.join().unwrap_or(false));
+    let errors = errors.join().unwrap_or(true) || !input_ok;
     result.frames = output
         .lines()
         .rev()

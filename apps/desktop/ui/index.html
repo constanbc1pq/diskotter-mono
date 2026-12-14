@@ -31,9 +31,11 @@
 <label>Record set <select id="layout"></select></label>
 <div class="filters"><input type="search" placeholder="Search by file or folder" id="filter" aria-label="Search candidates">
 <select id="folder" aria-label="Folder"></select></div>
+<div class="filters"><select id="category" aria-label="File type"><option value="">All types</option><option value="video">Video</option><option value="proxy">Possible proxies</option><option value="photo">Photos</option><option value="document">Documents</option><option value="other">Other</option></select><select id="origin" aria-label="Recovery method"></select></div>
 <div class="toolbar"><label><input type="checkbox" id="all"> Select page</label><span id="count"></span></div>
 <div id="rows"></div>
 <div id="pager" hidden><button id="back">Previous</button> <span id="page-info"></span> <button id="next">Next</button></div>
+<div id="visual" hidden><div id="media"></div><div id="seek" hidden><button data-at="0.05">Start</button><button data-at="0.5">Middle</button><button data-at="0.95">End</button></div><p id="visual-msg"></p></div>
 <pre id="preview" hidden></pre>
 <button class="primary" id="save" disabled>Save selected copies</button>
 <p role="status" id="resultMsg"></p></div>

@@ -641,14 +641,14 @@ fn formatted_volume(live: Volume) -> Result<Vec<Layout>> {
     Ok(found)
 }
 
-pub fn video_fragments(src: &dyn Source, active: impl FnMut() -> bool) -> Result<Vec<Layout>> {
+pub fn video_fragments(src: &dyn Source, active: impl Fn() -> bool) -> Result<Vec<Layout>> {
     let len = src.len().min(128 << 20);
     let mut buf = Vec::with_capacity(len as usize);
     while buf.len() < (len as usize) {
         let n = MAX_WINDOW.min(len as usize - buf.len());
         buf.extend(src.read(buf.len() as u64, n)?)
     }
-    let (maps, clips, rejected) = diskotter_inspect::fragments::search(&buf, active);
+    let (maps, clips, rejected) = diskotter_inspect::fragments::search(&buf, &active);
     let mut groups = BTreeMap::new();
     for map in maps {
         let id = (map.blocks[0] * map.unit) as u64;
@@ -664,6 +664,19 @@ pub fn video_fragments(src: &dyn Source, active: impl FnMut() -> bool) -> Result
                 len: n as u64,
             });
             left -= n
+        }
+        let mut origin = "avc_reconstruction_unverified";
+        if std::env::var_os("DISKOTTER_FFMPEG").is_some() && map.bytes <= 32 << 20 {
+            let mut bytes = Vec::with_capacity(map.bytes);
+            for r in &runs {
+                bytes.extend_from_slice(&buf[r.off as usize..(r.off + r.len) as usize])
+            }
+            origin = match diskotter_inspect::decode::memory(bytes, &active).status {
+                "decoded" => "avc_decoded_origin_unverified",
+                "not_verified" => "avc_decode_failed",
+                "interrupted" => "avc_decode_interrupted",
+                _ => origin,
+            };
         }
         let l = groups.entry(map.unit).or_insert_with(|| Layout {
             cluster_bytes: map.unit as u64,
@@ -682,7 +695,7 @@ pub fn video_fragments(src: &dyn Source, active: impl FnMut() -> bool) -> Result
             path: None,
             length: map.bytes.to_string(),
             sha256: format!("{:x}", hash.finalize()),
-            origin: "avc_reconstruction_unverified",
+            origin,
             data: Content::Ranges(runs),
         });
     }
