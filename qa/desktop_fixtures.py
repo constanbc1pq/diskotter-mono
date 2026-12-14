@@ -11,3 +11,16 @@ for file,data in [('PRIVATE_MARKER.img',img),('PRIVATE_MARKER.mp4',b'\0\0\0\0mda
         assert path.read_bytes()==data
     else:
         with path.open('xb') as f: f.write(data)
+
+# Tiny NTFS workflow covering a deleted record and an older table in one image.
+from ntfs.fixtures import filesystem, resident, put, SIZE, MFT
+raw=bytearray(SIZE)
+for where in [MFT,512*1024]:
+    write=filesystem(raw,4096,where)
+    write(6,'$Bitmap',attrs=[resident(0x80,bytes(256),2)])
+    write(33,'sample.txt',attrs=[resident(0x80,b'local preview',2)])
+    if where!=MFT:put(raw,where+33*1024+22,'H',0)
+file=p/'PRIVATE_MARKER_NTFS.img'
+if file.exists():assert file.read_bytes()==raw
+else:
+    with file.open('xb') as f:f.write(raw)

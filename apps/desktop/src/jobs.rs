@@ -1,3 +1,4 @@
+use diskotter_ntfs::recovery::{self, Layout};
 use diskotter_source::{
     scan::{Mark, Scan},
     Image, Source, MAX_WINDOW,
@@ -28,6 +29,10 @@ pub struct Ticket {
 #[derive(Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Outcome {
+    Search {
+        layouts: serde_json::Value,
+        export_enabled: bool,
+    },
     Video {
         report: Box<diskotter_inspect::Report>,
     },
@@ -40,7 +45,9 @@ pub enum Outcome {
 pub struct Job {
     id: String,
     mode: Mode,
-    image: Image,
+    pub(crate) image: Image,
+    pub(crate) path: std::path::PathBuf,
+    results: Mutex<Option<Arc<Vec<Layout>>>>,
     stopped: AtomicBool,
     started: AtomicBool,
     progress: AtomicU64,
@@ -66,6 +73,8 @@ impl Jobs {
         let job = Arc::new(Job {
             id: id.clone(),
             image,
+            path: path.canonicalize().map_err(|_| "read_error")?,
+            results: Mutex::new(None),
             mode,
             stopped: false.into(),
             started: false.into(),
@@ -103,12 +112,20 @@ impl Job {
     pub fn progress(&self) -> String {
         self.progress.load(Ordering::Relaxed).to_string()
     }
-    fn check(&self) -> Result<()> {
+    pub(crate) fn check(&self) -> Result<()> {
         if self.stopped.load(Ordering::Acquire) {
             Err("cancelled")
         } else {
             Ok(())
         }
+    }
+    pub fn results(&self) -> Result<Arc<Vec<Layout>>> {
+        self.check()?;
+        self.results
+            .lock()
+            .map_err(|_| "busy")?
+            .clone()
+            .ok_or("no_results")
     }
     pub fn run(&self) -> Result<Outcome> {
         self.check()?;
@@ -125,6 +142,20 @@ impl Job {
             });
             Outcome::Video {
                 report: Box::new(a.report),
+            }
+        } else if matches!(self.mode, Mode::Deleted | Mode::Formatted) {
+            let found = if self.mode == Mode::Deleted {
+                recovery::deleted(self).map(|one| vec![one])
+            } else {
+                recovery::formatted(self)
+            }
+            .map_err(|_| "ntfs_unavailable")?;
+            self.check()?;
+            let layouts = serde_json::to_value(&found).map_err(|_| "report_failed")?;
+            *self.results.lock().map_err(|_| "busy")? = Some(Arc::new(found));
+            Outcome::Search {
+                layouts,
+                export_enabled: cfg!(windows),
             }
         } else {
             let b = image.read(0, 512).map_err(|_| "read_error")?;
@@ -157,6 +188,19 @@ impl Job {
     }
 }
 
+impl Source for Job {
+    fn len(&self) -> u64 {
+        self.image.len()
+    }
+    fn read(&self, offset: u64, size: usize) -> diskotter_source::Result<Vec<u8>> {
+        if self.stopped.load(Ordering::Acquire) {
+            return Err(diskotter_source::ReadError::InvalidSource);
+        }
+        let b = self.image.read(offset, size)?;
+        self.progress.fetch_add(b.len() as u64, Ordering::Relaxed);
+        Ok(b)
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -175,11 +219,11 @@ mod tests {
         jobs.close(&a.id).unwrap();
         assert!(matches!(active.run(), Err("cancelled")));
         assert!(jobs.find(&a.id).is_err());
-        let b = jobs.open(Mode::Deleted, &p).unwrap();
+        let b = jobs.open(Mode::Card, &p).unwrap();
         f.set_len(0).unwrap();
         assert!(matches!(jobs.find(&b.id).unwrap().run(), Err("read_error")));
         f.set_len(4096).unwrap();
-        let c = jobs.open(Mode::Formatted, &p).unwrap();
+        let c = jobs.open(Mode::Card, &p).unwrap();
         assert!(jobs.close(&b.id).is_err());
         let task = jobs.find(&c.id).unwrap();
         assert!(matches!(task.run(), Ok(Outcome::Survey { .. })));

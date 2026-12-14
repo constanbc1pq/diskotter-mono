@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+mod export;
 mod jobs;
 use jobs::{Jobs, Mode, Outcome, Ticket};
 use tauri::State;
@@ -24,10 +25,10 @@ async fn choose(mode: Mode, jobs: State<'_, Jobs>) -> Result<Option<Ticket>, &'s
     // The smoke harness selects generated files by fixed names only, never IPC paths.
     #[cfg(debug_assertions)]
     if smoke() {
-        let name = if mode == Mode::Video {
-            "PRIVATE_MARKER.mp4"
-        } else {
-            "PRIVATE_MARKER.img"
+        let name = match mode {
+            Mode::Video => "PRIVATE_MARKER.mp4",
+            Mode::Card => "PRIVATE_MARKER.img",
+            Mode::Deleted | Mode::Formatted => "PRIVATE_MARKER_NTFS.img",
         };
         return jobs
             .open(mode, &std::path::Path::new("qa/generated").join(name))
@@ -61,6 +62,47 @@ fn progress(id: String, jobs: State<'_, Jobs>) -> Result<String, &'static str> {
 fn close_job(id: String, jobs: State<'_, Jobs>) -> Result<(), &'static str> {
     jobs.close(&id)
 }
+#[tauri::command]
+fn preview(
+    id: String,
+    layout: usize,
+    item: usize,
+    jobs: State<'_, Jobs>,
+) -> Result<Vec<u8>, &'static str> {
+    let j = jobs.find(&id)?;
+    let data = j.results()?;
+    let file = data
+        .get(layout)
+        .and_then(|v| v.candidates.get(item))
+        .ok_or("invalid_selection")?;
+    file.preview(&*j).map_err(|_| "read_error")
+}
+#[tauri::command]
+async fn save_candidates(
+    id: String,
+    layout: usize,
+    items: Vec<usize>,
+    jobs: State<'_, Jobs>,
+) -> Result<usize, &'static str> {
+    let job = jobs.find(&id)?;
+    if !cfg!(windows) {
+        return Err("windows_only");
+    }
+    if items.is_empty() || items.len() > 1000 {
+        return Err("invalid_selection");
+    }
+    let Some(dir) = rfd::AsyncFileDialog::new()
+        .set_title("Select a folder on a separate physical drive")
+        .pick_folder()
+        .await
+    else {
+        return Ok(0);
+    };
+    let path = dir.path().to_owned();
+    tauri::async_runtime::spawn_blocking(move || export::save(&job, layout, items, &path))
+        .await
+        .map_err(|_| "worker_failed")?
+}
 fn main() {
     tauri::Builder::default()
         .manage(Jobs::default())
@@ -70,6 +112,8 @@ fn main() {
             choose,
             start,
             progress,
+            preview,
+            save_candidates,
             close_job
         ])
         .run(tauri::generate_context!())

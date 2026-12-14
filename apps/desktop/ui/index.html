@@ -10,5 +10,14 @@
 <div class="box"><div id="status" role="status">Ready</div><progress hidden id="progress" max="100"></progress>
 <div id="report"></div><button class="primary" id="choose" disabled>Choose file</button>
 <button id="cancel" hidden>Cancel</button></div>
-<p id="note">This build never writes to the input. Recovery and export are unavailable.</p></section></main>
+<div class="box" id="files" hidden>
+<label>Record set <select id="layout"></select></label>
+<div class="filters"><input type="search" placeholder="Search by file or folder" id="filter" aria-label="Search candidates">
+<select id="folder" aria-label="Folder"></select></div>
+<div class="toolbar"><label><input type="checkbox" id="all"> Select visible</label><span id="count"></span></div>
+<div id="rows"></div>
+<pre id="preview" hidden></pre>
+<button class="primary" id="save" disabled>Save selected copies</button>
+<p role="status" id="resultMsg"></p></div>
+<p id="note">Use a complete image from a stable source. A matching read-back hash only confirms the copy matches the selected bytes. Original content and playback are unverified.</p></section></main>
 <script src="main.js"></script></body></html>
