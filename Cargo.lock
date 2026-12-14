@@ -60,6 +60,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "diskotter-inspect"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "diskotter-source"
 version = "0.1.0"
 dependencies = [
