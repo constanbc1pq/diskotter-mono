@@ -9,3 +9,4 @@ diskotter-source.workspace = true
 
 diskotter-inspect.workspace = true
 serde_json.workspace = true
+diskotter-ntfs = { path = "../ntfs" }

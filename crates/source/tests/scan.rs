@@ -11,7 +11,7 @@ impl Source for Fault {
     }
     fn read(&self, off: u64, n: usize) -> Result<Vec<u8>> {
         if off == self.0 * 4096 {
-            if self.0 % 2 == 0 {
+            if self.0.is_multiple_of(2) {
                 return Err(ReadError::Short {
                     expected: n,
                     actual: n - 1,
