@@ -28,6 +28,7 @@ pub enum Mode {
 pub struct Ticket {
     pub id: String,
     pub length: String,
+    pub source_label: String,
 }
 #[derive(Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -64,6 +65,7 @@ pub struct Job {
     decoder: Option<std::fs::File>,
     image_stamp: Option<std::time::SystemTime>,
     choices: OnceLock<Arc<Vec<recovery::Folder>>>,
+    scope: OnceLock<(u64, String, bool)>,
     pub(crate) path: std::path::PathBuf,
     results: Mutex<Option<Arc<Vec<Layout>>>>,
     stopped: AtomicBool,
@@ -102,6 +104,7 @@ impl Jobs {
             image: Arc::new(image),
             #[cfg(windows)]
             binding: None,
+            scope: OnceLock::new(),
             choices: OnceLock::new(),
             path: path.canonicalize().map_err(|_| "read_error")?,
             results: Mutex::new(None),
@@ -116,6 +119,12 @@ impl Jobs {
         Ok(Ticket {
             id,
             length: len.to_string(),
+            source_label: if mode == Mode::Video {
+                "Video copy"
+            } else {
+                "Disk image"
+            }
+            .into(),
         })
     }
     #[cfg(windows)]
@@ -140,6 +149,7 @@ impl Jobs {
         let ticket = Ticket {
             id: uuid::Uuid::new_v4().to_string(),
             length: source.len().to_string(),
+            source_label: binding.label(),
         };
         let next = Job {
             id: ticket.id.clone(),
@@ -150,6 +160,7 @@ impl Jobs {
             path,
             binding: Some(binding),
             results: Mutex::new(None),
+            scope: OnceLock::new(),
             choices: OnceLock::new(),
             stopped: false.into(),
             started: false.into(),
@@ -171,6 +182,14 @@ impl Jobs {
         let ticket = Ticket {
             id: uuid::Uuid::new_v4().to_string(),
             length: prev.len().to_string(),
+            #[cfg(windows)]
+            source_label: prev
+                .binding
+                .as_ref()
+                .map(Binding::label)
+                .unwrap_or_else(|| "Disk image".into()),
+            #[cfg(not(windows))]
+            source_label: "Disk image".into(),
         };
         let next = Job {
             id: ticket.id.clone(),
@@ -182,6 +201,7 @@ impl Jobs {
             binding: prev.binding.clone(),
             path: prev.path.clone(),
             results: Mutex::new(None),
+            scope: OnceLock::new(),
             choices: OnceLock::from(choices),
             stopped: false.into(),
             started: false.into(),
@@ -225,6 +245,14 @@ impl Job {
         let mut hash = Sha256::new();
         hash.update(b"DiskOtter/verified-output/v1");
         hash.update(self.len().to_le_bytes());
+        if self.mode == Mode::Folder {
+            let (reference, path, recursive) = self.scope.get().ok_or("invalid_scope")?;
+            hash.update(b"folder/v1");
+            hash.update(reference.to_le_bytes());
+            hash.update([u8::from(*recursive)]);
+            hash.update((path.len() as u64).to_le_bytes());
+            hash.update(path.as_bytes());
+        }
         if let Some(stamp) = self.image_stamp {
             let now = self.path.metadata().map_err(|_| "source_changed")?;
             if now.len() != self.len() || now.modified().ok() != Some(stamp) {
@@ -417,6 +445,9 @@ impl Job {
                     .and_then(|i| i.get(choice.index))
                     .ok_or("invalid_scope")?;
                 self.confirm_source()?;
+                self.scope
+                    .set((dir.reference(), dir.path.clone(), choice.recursive))
+                    .map_err(|_| "invalid_scope")?;
                 Some((dir, choice.recursive))
             } else {
                 None
@@ -529,11 +560,18 @@ fn vhd_export() {
     use sha2::{Digest, Sha256};
     let input = std::path::PathBuf::from(std::env::var_os("DISKOTTER_CI_READONLY").unwrap());
     let jobs = Jobs::default();
-    for (mode, recursive) in [
-        (Mode::Deleted, false),
-        (Mode::Formatted, false),
-        (Mode::Folder, false),
-        (Mode::Folder, true),
+    let mut other_key = None;
+    for (mode, folder, recursive, expected) in [
+        (Mode::Deleted, "", false, 1),
+        (Mode::Formatted, "", false, 1),
+        (Mode::Folder, "Photos", false, 2),
+        (Mode::Folder, "Photos", true, 4),
+        (Mode::Folder, "Photos/2025", false, 1),
+        (Mode::Folder, "Photos/2025", true, 2),
+        (Mode::Folder, "Photos/2025/旅行", false, 1),
+        (Mode::Folder, "Photos-old", true, 2),
+        (Mode::Folder, "Other", false, 1),
+        (Mode::Folder, "Other", true, 1),
     ] {
         let output = tempfile::tempdir().unwrap();
         let path = input.join(if mode == Mode::Folder {
@@ -547,7 +585,7 @@ fn vhd_export() {
         let scope = if mode == Mode::Folder {
             let folders = job.list_folders().unwrap();
             Some(Selection {
-                index: folders.iter().position(|f| f == "Photos").unwrap(),
+                index: folders.iter().position(|f| f == folder).unwrap(),
                 recursive,
             })
         } else {
@@ -556,16 +594,27 @@ fn vhd_export() {
         job.run(scope).unwrap();
         let results = job.results().unwrap();
         let n = results[0].candidates.len();
-        assert_eq!(
-            n,
-            if mode != Mode::Folder {
-                1
-            } else if recursive {
-                4
-            } else {
-                2
+        assert_eq!(n, expected, "{folder}");
+        for entry in &results[0].candidates {
+            assert!(entry.preview(&*job).unwrap().starts_with(b"local preview"));
+            if !folder.is_empty() {
+                let relative = entry
+                    .path
+                    .as_ref()
+                    .unwrap()
+                    .strip_prefix(&format!("{folder}/"))
+                    .unwrap();
+                assert!(recursive || !relative.contains('/'));
             }
-        );
+        }
+        // Identical results must not authorize reloading a different scope.
+        if folder == "Other" {
+            let key = job.batch_key(&results[0], &[0]).unwrap();
+            if recursive {
+                assert_ne!(other_key.as_ref(), Some(&key));
+            }
+            other_key = Some(key);
+        }
         let selection: Vec<_> = (0..n).collect();
         assert_eq!(save(&job, 0, selection.clone(), &input), Err("same_disk"));
         assert_eq!(save(&job, 0, selection.clone(), output.path()), Ok(n));

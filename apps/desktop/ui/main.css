@@ -26,3 +26,10 @@ section{min-width:0}#files{padding:20px}select,input[type=search]{min-width:0;bo
 #seek{text-align:center}#visual-msg{font-size:14px;line-height:1.5}
 .filters{flex-wrap:wrap;margin-bottom:10px}.filters>*{min-width:130px;max-width:100%;width:100%}
 #rows .row>button{overflow-wrap:anywhere}#preview{overflow-wrap:anywhere}
+
+#source{font-size:14px;font-weight:600;color:#176854;margin:10px 0 4px;overflow-wrap:anywhere}
+#trace{margin:14px 0;padding:14px 16px;background:#f3f8f6;border:1px solid #deeae5;border-radius:10px;line-height:1.6;font-size:14px;overflow-wrap:anywhere}
+#trace p{margin:5px 0}#trace summary{cursor:pointer}#trace ol{font:13px/1.6 monospace;max-height:148px;overflow:auto}
+#trace canvas{display:block;margin:12px 0 8px;width:100%;height:16px;border-radius:4px}
+#trace button,#more-folders button{font-size:13px;padding:7px 10px;margin:4px}
+#more-folders{font-size:13px;text-align:center}

@@ -8,6 +8,7 @@
 <section><small>DISKOTTER &nbsp; / &nbsp; DIAGNOSTICS</small><h1 id="heading">Check a video copy</h1>
 <p id="help"></p>
 <div class="box"><div id="status" role="status">Ready</div><progress hidden id="progress" max="100"></progress>
+<div id="source" hidden></div>
 <div id="report"></div>
 <div id="drives" hidden>
 <label id="disk-label" for="disk">Physical disk or partition</label>
@@ -20,6 +21,7 @@
 <label id="scope-label" for="folder-query">Folder in this image</label>
 <input id="folder-query" type="search" placeholder="Find a folder by name" autocomplete="off">
 <select id="scope-folder" size="5" aria-label="Select a folder"></select>
+<div id="more-folders" hidden><button id="dirs-back">Previous</button><span id="dirs-page"></span><button id="dirs-next">Next</button></div>
 <label class="include"><input type="checkbox" id="recursive" checked> Include subfolders</label>
 <p id="scope-hint" aria-live="polite"></p>
 <button class="primary" id="scan-scope" disabled>Scan selected folder</button>
@@ -35,6 +37,7 @@
 <div class="toolbar"><label><input type="checkbox" id="all"> Select page</label><span id="count"></span></div>
 <div id="rows"></div>
 <div id="pager" hidden><button id="back">Previous</button> <span id="page-info"></span> <button id="next">Next</button></div>
+<div id="trace" hidden></div>
 <div id="visual" hidden><div id="media"></div><div id="seek" hidden><button data-at="0.05">Start</button><button data-at="0.5">Middle</button><button data-at="0.95">End</button></div><p id="visual-msg"></p></div>
 <pre id="preview" hidden></pre>
 <button hidden id="resume">Load previous selection</button><button class="primary" id="save" disabled>Save selected copies</button>

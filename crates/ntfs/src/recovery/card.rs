@@ -517,6 +517,7 @@ impl<'a> Card<'a> {
                     }
                 };
                 result.candidates.push(Candidate {
+                    samples: None,
                     record_id: count,
                     name: file.name,
                     path: Some(path),

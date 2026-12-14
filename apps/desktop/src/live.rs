@@ -79,6 +79,27 @@ pub struct Binding {
     pub scope: Option<(char, String, u64)>,
 }
 impl Binding {
+    pub fn label(&self) -> String {
+        let number = self.disk.number;
+        if self.disk.whole() {
+            return format!("Disk {number} · Full device");
+        }
+        let parts = self
+            .disk
+            .partitions
+            .iter()
+            .map(|p| {
+                let letter = if p.letter.is_empty() {
+                    String::new()
+                } else {
+                    format!(" ({}:)", p.letter)
+                };
+                format!("Partition {}{letter}", p.number)
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!("Disk {number} · {parts}")
+    }
     pub fn selected(id: &str) -> Result<Self> {
         let mut cache = choices().lock().map_err(|_| "busy")?;
         let disk = cache.remove(id).ok_or(CHANGED)?;

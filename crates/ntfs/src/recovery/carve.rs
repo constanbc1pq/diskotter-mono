@@ -164,6 +164,7 @@ pub(super) fn extract(
         after = start + len;
         let suffix = if photo { "jpg" } else { "mp4" };
         layout.candidates.push(Candidate {
+            samples: None,
             record_id: start,
             name: format!("anonymous-{start:012x}.{suffix}"),
             path: None,

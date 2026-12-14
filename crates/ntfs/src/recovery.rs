@@ -7,7 +7,15 @@ mod folders;
 pub mod validate;
 pub use folders::{deleted_in, folders, Folder};
 #[derive(Serialize)]
+pub struct SampleWindow {
+    pub first: usize,
+    pub count: usize,
+    pub total: u32,
+}
+#[derive(Serialize)]
 pub struct Candidate {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub samples: Option<SampleWindow>,
     pub record_id: u64,
     pub name: String,
     pub path: Option<String>,
@@ -31,6 +39,31 @@ pub struct Layout {
     pub withheld: usize,
 }
 impl Candidate {
+    /// Compact, display-only overview in logical copy order. Return the first
+    /// 16 physical spans, keeping offsets as decimal strings for JS precision.
+    pub fn range_summary(&self) -> (usize, Vec<(String, String)>) {
+        let Content::Ranges(runs) = &self.data else {
+            return (0, Vec::new());
+        };
+        let mut spans = Vec::new();
+        let mut count = 0;
+        let mut end = None;
+        for r in runs {
+            if end != Some(r.off) {
+                count += 1;
+                if count <= 16 {
+                    spans.push((r.off.to_string(), String::new()))
+                }
+            }
+            end = r.off.checked_add(r.len);
+            if count <= 16 {
+                if let (Some(last), Some(stop)) = (spans.last_mut(), end) {
+                    last.1 = stop.to_string();
+                }
+            }
+        }
+        (count, spans)
+    }
     /// Stream a selected candidate through the original read-only source.
     /// Only commit a new output after this returns success.
     pub fn stream(&self, src: &dyn Source, mut consume: impl FnMut(&[u8]) -> bool) -> Result<()> {
@@ -462,6 +495,7 @@ fn build(
             .unwrap_or(name)
             .to_string();
         layout.candidates.push(Candidate {
+            samples: None,
             record_id: id,
             name,
             path: hint,
@@ -687,6 +721,7 @@ pub fn video_fragments(src: &dyn Source, active: impl Fn() -> bool) -> Result<Ve
             withheld: rejected,
         });
         l.candidates.push(Candidate {
+            samples: None,
             record_id: id,
             name: format!(
                 "video-{id:012x}-{}v-{}a.mp4",
@@ -711,6 +746,11 @@ pub fn video_fragments(src: &dyn Source, active: impl Fn() -> bool) -> Result<Ve
             withheld: rejected,
         });
         l.candidates.push(Candidate {
+            samples: Some(SampleWindow {
+                first: clip.first,
+                count: clip.count,
+                total: clip.track_samples,
+            }),
             record_id: clip.source as u64,
             name: format!(
                 "excerpt-{:012x}-samples-{}-{}.h264",

@@ -167,7 +167,7 @@ async fn preview(
         let bytes = file.preview(&*j).map_err(|_| "read_error")?;
         let evidence = file.validate(&*j);
         j.check()?;
-        Ok(serde_json::json!({"bytes":bytes,"evidence":evidence}))
+        Ok(serde_json::json!({"bytes":bytes,"evidence":evidence,"spans":file.range_summary()}))
     })
     .await
     .map_err(|_| "worker_failed")?

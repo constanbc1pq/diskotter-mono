@@ -18,7 +18,9 @@ function controls(locked){
  el('choose').disabled=locked
  el('choose-local').disabled=locked
  el('rescope').disabled=locked
- for(const key of ['folder-query','scope-folder','recursive'])el(key).disabled=locked
+ for(const key of ['folder-query','scope-folder','recursive','dirs-back','dirs-next'])el(key).disabled=locked
+ el('dirs-back').disabled=locked||dirPage===0
+ el('dirs-next').disabled=locked||(dirPage+1)*dirSize>=matchingDirs.length
  el('scan-scope').disabled=locked||el('scope-folder').value===''
  el('cancel').hidden=!current||!locked
  document.querySelectorAll('[data-mode]').forEach(b=>b.disabled=locked)
@@ -101,6 +103,8 @@ async function run(local=false,diskId=null){
    liveFolder=local
    if(!ticket){el('status').textContent='Ready';return}
    current=ticket
+   el('source').textContent=ticket.source_label+' · '+Number(ticket.length).toLocaleString()+' bytes'
+   el('source').hidden=false
    controls(true)
    el('status').textContent=mode==='video'?'Checking index…':diskId?'Reading disk metadata…':'Reading image…'
    el('progress').hidden=false
@@ -175,7 +179,7 @@ async function boot(){
        await scanScope()
        if(files().length!==4)return
        await preview(0)
-       if(!el('preview').textContent.includes('local preview'))return
+       if(!el('preview').textContent.includes('local preview')||el('trace').hidden||!el('trace').querySelector('details'))return
        picked.add(0)
        const oldId=current.id
        await changeScope()
@@ -202,6 +206,9 @@ function discard(){
  current=null
  if(old)invoke('close_job',{id:old.id}).catch(()=>{})
  dirs=[]
+ matchingDirs=[]
+ el('source').hidden=true
+ el('source').textContent=''
  liveFolder=false
  el('recursive').checked=true
  el('rescope').hidden=el('scope-panel').hidden=true
@@ -214,6 +221,8 @@ function discard(){
 }
 let objectURL
 function clearMedia(){
+ el('trace').hidden=true
+ el('trace').replaceChildren()
  if(objectURL)URL.revokeObjectURL(objectURL)
  objectURL=null
  el('visual').hidden=true
@@ -316,6 +325,7 @@ function refresh(keep=false){
    check.checked=picked.has(i)
    check.onchange=()=>{if(check.checked)picked.add(i);else picked.delete(i);totals()}
    btn.textContent=(mode==='card'?(file.origin.includes('deleted')?'[Deleted] ':file.origin==='previous_card_layout_guess'?'[Historical guess] ':'[Live] '):'')+(file.path||((file.origin==='anonymous_content'?'No original name · ':'Orphan · ')+file.name))
+   if(mode==='fragments')btn.textContent=(file.samples?'[Silent excerpt] ':'[Reconstructed] ')+file.name
    if(file.origin==='avc_decode_failed')btn.textContent='[Decode failed] '+file.name
    if(file.origin==='avc_decoded_origin_unverified')btn.textContent='[Decoded] '+file.name
    if(category(file.name)==='proxy')btn.textContent='[Possible proxy] '+btn.textContent
@@ -326,6 +336,64 @@ function refresh(keep=false){
  }
  el('rows').replaceChildren(rows)
  totals()
+}
+// The sample chart shows decode order only. A discontinuity is never
+// converted into a fabricated duration or joined to another excerpt.
+function showEvidence(item,evidence,spans){
+ const trace=el('trace'),file=files()[item]
+ trace.replaceChildren()
+ trace.hidden=false
+ const line=(tag,text)=>{
+   const element=document.createElement(tag)
+   element.textContent=text
+   trace.append(element)
+   return element
+ }
+ line('b',file.path||file.name)
+ if(file.samples){
+   const total=file.samples.total
+   const windows=files().map((f,i)=>({f,i})).filter(({f})=>f.samples&&f.record_id===file.record_id&&f.samples.total===total)
+   const bar=line('canvas','Excerpt coverage in video sample order')
+   bar.width=1200
+   bar.height=16
+   const ctx=bar.getContext('2d')
+   if(ctx&&total){
+     ctx.fillStyle='#dddfdc'
+     ctx.fillRect(0,0,bar.width,bar.height)
+     for(const {f,i} of windows){
+       ctx.fillStyle=i===item?'#125a50':'#8fcaab'
+       ctx.fillRect(f.samples.first/total*bar.width,0,f.samples.count/total*bar.width,bar.height)
+     }
+   }
+   const covered=windows.reduce((sum,{f})=>sum+f.samples.count,0)
+   line('p',covered+' of '+total+' indexed video samples mapped. Dark green shows this selection. Gray indicates missing or skipped samples. No sound or original timestamps. Playback unverified.')
+   for(const {f,i} of windows){
+     const first=f.samples.first
+     const btn=line('button','Samples '+(first+1)+'–'+(first+f.samples.count))
+     btn.setAttribute('aria-pressed',String(i===item))
+     btn.onclick=()=>preview(i)
+   }
+ }else if(evidence.tracks.length){
+   for(const t of evidence.tracks){
+     line('p',t.kind+' · '+t.codec+' · '+t.samples.toLocaleString()+' samples · '+(Number(t.duration_ms)/1000).toFixed(2)+' s')
+   }
+   if(mode==='fragments')line('p',file.origin==='avc_decode_failed'?'Decode failed. Treat this candidate as damaged.':'The index cannot confirm the origin of the picture or sound.')
+ }else if(file.origin==='recycle_pair'){
+   line('p','Original location from a Recycle Bin record. The earlier folder identity cannot be verified.')
+ }else if(!file.path){
+   line('p','The original folder is unknown.')
+ }
+ if(spans?.[0]){
+   const [count,list]=spans
+   const details=line('details',''),summary=document.createElement('summary'),ol=document.createElement('ol')
+   summary.textContent=count+' source range'+(count===1?'':'s')+' in copy order · bytes, end excluded'+(count>list.length?' · first '+list.length:'')
+   for(const [start,stop] of list){
+     const li=document.createElement('li')
+     li.textContent=start+' → '+stop
+     ol.append(li)
+   }
+   details.append(summary,ol)
+ }else if(!file.samples)line('p','Stored in the file record.')
 }
 async function preview(item){
  if(!current||busy)return
@@ -342,6 +410,7 @@ async function preview(item){
  const text=new TextDecoder().decode(Uint8Array.from(data)).replace(/[\x00-\x08\x0b-\x1f\x7f]/g,'·')
  const hex=data.slice(0,32).map(b=>b.toString(16).padStart(2,'0')).join(' ')
  const evidence=reply.evidence
+ showEvidence(item,evidence,reply.spans)
  const detail=[evidence.format,evidence.result.replaceAll('_',' '),evidence.dimensions?.join(' × '),evidence.thumbnail?'Embedded image present':'',...evidence.tracks.map(t=>t.codec+' '+(Number(t.duration_ms)/1000).toFixed(2)+' s')].filter(Boolean).join(' · ')
  el('preview').textContent=detail+'\n'+f.origin.replaceAll('_',' ')+' · record '+f.record_id+'\nSHA-256 '+f.sha256+'\n\nFirst '+data.length+' bytes\n'+text+'\n\nHex header\n'+hex
  if(!['image_decoded','index_checked'].includes(evidence.result)||!current)return
@@ -419,19 +488,30 @@ function describeScope(){
  el('scope-hint').textContent=scopeDescription()
  el('scan-scope').disabled=busy||!el('scope-folder').value
 }
+const dirSize=250
+let dirPage=0,matchingDirs=[]
+function renderDirs(keep=''){
+ const start=dirPage*dirSize
+ const nodes=document.createDocumentFragment()
+ for(const i of matchingDirs.slice(start,start+dirSize))nodes.append(new Option('/'+dirs[i],String(i)))
+ el('scope-folder').replaceChildren(nodes)
+ el('scope-folder').value=keep
+ el('more-folders').hidden=matchingDirs.length<=dirSize
+ el('dirs-page').textContent=(dirPage+1)+' / '+Math.ceil(matchingDirs.length/dirSize)+' · '+matchingDirs.length+' folders'
+ el('dirs-back').disabled=busy||!dirPage
+ el('dirs-next').disabled=busy||start+dirSize>=matchingDirs.length
+ describeScope()
+ if(!matchingDirs.length)el('scope-hint').textContent='No matching directories. Try another name.'
+}
+el('dirs-back').onclick=()=>{dirPage--;renderDirs()}
+el('dirs-next').onclick=()=>{dirPage++;renderDirs()}
 function filterDirs(keep=''){
  const q=el('folder-query').value.toLowerCase().trim()
- const visible=document.createDocumentFragment()
- let count=0
- dirs.forEach((name,i)=>{
-   if(!name.toLowerCase().includes(q))return
-   visible.append(new Option('/'+name,String(i)))
-   count++
- })
- el('scope-folder').replaceChildren(visible)
- el('scope-folder').value=keep
- describeScope()
- if(!count)el('scope-hint').textContent='No matching directories. Try another name.'
+ matchingDirs=[]
+ dirs.forEach((name,i)=>{if(!q||name.toLowerCase().includes(q))matchingDirs.push(i)})
+ const index=keep===''?-1:matchingDirs.indexOf(Number(keep))
+ dirPage=Math.floor(Math.max(0,index)/dirSize)
+ renderDirs(keep)
 }
 function showScope(keep=''){
  el('scope-panel').hidden=false

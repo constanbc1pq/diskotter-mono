@@ -10,6 +10,10 @@ pub struct Folder {
 }
 
 impl Folder {
+    /// Stable record plus sequence for a local selection fingerprint.
+    pub fn reference(&self) -> u64 {
+        self.reference
+    }
     /// Validate the exact same NTFS record, sequence and relative path as the OS picker.
     pub fn identifies(&self, path: &str, reference: u64) -> bool {
         self.reference == reference && self.path == path

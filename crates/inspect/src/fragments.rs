@@ -40,6 +40,7 @@ pub struct Clip {
     pub source: usize,
     pub unit: usize,
     pub first: usize,
+    pub track_samples: u32,
     pub count: usize,
     pub data: Vec<u8>,
 }
@@ -258,6 +259,7 @@ fn solve(
                     source: start,
                     unit,
                     first: i,
+                    track_samples: video[0].1.samples,
                     count: 0,
                     data: config.clone(),
                 });
