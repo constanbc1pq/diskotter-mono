@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 mod export;
 mod jobs;
-use jobs::{Jobs, Mode, Outcome, Ticket};
+use jobs::{Jobs, Mode, Outcome, Selection, Ticket};
 use tauri::State;
 fn smoke() -> bool {
     cfg!(debug_assertions) && std::env::args().any(|s| s == "--smoke-test")
@@ -27,6 +27,7 @@ async fn choose(mode: Mode, jobs: State<'_, Jobs>) -> Result<Option<Ticket>, &'s
     if smoke() {
         let name = match mode {
             Mode::Video => "PRIVATE_MARKER.mp4",
+            Mode::Folder => "FOLDER.img",
             Mode::Card => "PRIVATE_MARKER.img",
             Mode::Deleted | Mode::Formatted => "PRIVATE_MARKER_NTFS.img",
         };
@@ -46,9 +47,26 @@ async fn choose(mode: Mode, jobs: State<'_, Jobs>) -> Result<Option<Ticket>, &'s
     jobs.open(mode, file.path()).map(Some)
 }
 #[tauri::command]
-async fn start(id: String, jobs: State<'_, Jobs>) -> Result<Outcome, &'static str> {
+async fn list_folders(id: String, jobs: State<'_, Jobs>) -> Result<Vec<String>, &'static str> {
     let job = jobs.find(&id)?;
-    let result = tauri::async_runtime::spawn_blocking(move || job.run())
+    let list = tauri::async_runtime::spawn_blocking(move || job.list_folders())
+        .await
+        .map_err(|_| "worker_failed")??;
+    jobs.find(&id)?;
+    Ok(list)
+}
+#[tauri::command]
+fn change_folder(id: String, jobs: State<'_, Jobs>) -> Result<Ticket, &'static str> {
+    jobs.change_folder(&id)
+}
+#[tauri::command]
+async fn start(
+    id: String,
+    scope: Option<Selection>,
+    jobs: State<'_, Jobs>,
+) -> Result<Outcome, &'static str> {
+    let job = jobs.find(&id)?;
+    let result = tauri::async_runtime::spawn_blocking(move || job.run(scope))
         .await
         .map_err(|_| "worker_failed")??;
     jobs.find(&id)?;
@@ -111,6 +129,8 @@ fn main() {
             smoke_done,
             choose,
             start,
+            list_folders,
+            change_folder,
             progress,
             preview,
             save_candidates,

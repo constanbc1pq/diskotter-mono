@@ -8,7 +8,7 @@ use std::{
     path::Path,
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
-        Arc, Mutex,
+        Arc, Mutex, OnceLock,
     },
 };
 type Result<T> = std::result::Result<T, &'static str>;
@@ -18,6 +18,7 @@ pub enum Mode {
     Video,
     Card,
     Deleted,
+    Folder,
     Formatted,
 }
 
@@ -42,10 +43,17 @@ pub enum Outcome {
         signature: &'static str,
     },
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Selection {
+    index: usize,
+    recursive: bool,
+}
 pub struct Job {
     id: String,
     mode: Mode,
-    pub(crate) image: Image,
+    image: Arc<dyn Source>,
+    choices: OnceLock<Arc<Vec<recovery::Folder>>>,
     pub(crate) path: std::path::PathBuf,
     results: Mutex<Option<Arc<Vec<Layout>>>>,
     stopped: AtomicBool,
@@ -72,7 +80,8 @@ impl Jobs {
         let id = uuid::Uuid::new_v4().to_string();
         let job = Arc::new(Job {
             id: id.clone(),
-            image,
+            image: Arc::new(image),
+            choices: OnceLock::new(),
             path: path.canonicalize().map_err(|_| "read_error")?,
             results: Mutex::new(None),
             mode,
@@ -87,6 +96,33 @@ impl Jobs {
             id,
             length: len.to_string(),
         })
+    }
+    // Reuse the same open input, revoke the old selection and every result handle.
+    pub fn change_folder(&self, id: &str) -> Result<Ticket> {
+        let mut guard = self.0.lock().map_err(|_| "busy")?;
+        let prev = guard
+            .as_ref()
+            .filter(|j| j.id == id && j.mode == Mode::Folder)
+            .ok_or("stale_handle")?;
+        let choices = prev.choices.get().ok_or("no_directories")?.clone();
+        let ticket = Ticket {
+            id: uuid::Uuid::new_v4().to_string(),
+            length: prev.len().to_string(),
+        };
+        let next = Job {
+            id: ticket.id.clone(),
+            mode: prev.mode,
+            image: prev.image.clone(),
+            path: prev.path.clone(),
+            results: Mutex::new(None),
+            choices: OnceLock::from(choices),
+            stopped: false.into(),
+            started: false.into(),
+            progress: 0.into(),
+        };
+        prev.stopped.store(true, Ordering::Release);
+        *guard = Some(Arc::new(next));
+        Ok(ticket)
     }
     pub fn find(&self, id: &str) -> Result<Arc<Job>> {
         self.0
@@ -127,12 +163,33 @@ impl Job {
             .clone()
             .ok_or("no_results")
     }
-    pub fn run(&self) -> Result<Outcome> {
+    pub fn list_folders(&self) -> Result<Vec<String>> {
+        self.check()?;
+        if self.mode != Mode::Folder || self.started.load(Ordering::Acquire) {
+            return Err("invalid_mode");
+        }
+        if self.choices.get().is_none() {
+            let list = recovery::folders(self).map_err(|_| "ntfs_unavailable")?;
+            self.choices.set(Arc::new(list)).map_err(|_| "busy")?;
+        }
+        self.check()?;
+        Ok(self
+            .choices
+            .get()
+            .ok_or("no_directories")?
+            .iter()
+            .map(|f| f.path.clone())
+            .collect())
+    }
+    pub fn run(&self, scope: Option<Selection>) -> Result<Outcome> {
+        if scope.is_some() != (self.mode == Mode::Folder) {
+            return Err("invalid_scope");
+        }
         self.check()?;
         if self.started.swap(true, Ordering::AcqRel) {
             return Err("already_started");
         }
-        let image = &self.image;
+        let image = self.image.as_ref();
         let outcome = if self.mode == Mode::Video {
             let a = diskotter_inspect::inspect(image.len(), |o, n| {
                 self.check().ok()?;
@@ -143,8 +200,15 @@ impl Job {
             Outcome::Video {
                 report: Box::new(a.report),
             }
-        } else if matches!(self.mode, Mode::Deleted | Mode::Formatted) {
-            let found = if self.mode == Mode::Deleted {
+        } else if matches!(self.mode, Mode::Deleted | Mode::Folder | Mode::Formatted) {
+            let found = if let Some(choice) = scope {
+                let dir = self
+                    .choices
+                    .get()
+                    .and_then(|items| items.get(choice.index))
+                    .ok_or("invalid_scope")?;
+                recovery::deleted_in(self, dir, choice.recursive).map(|one| vec![one])
+            } else if self.mode == Mode::Deleted {
                 recovery::deleted(self).map(|one| vec![one])
             } else {
                 recovery::formatted(self)
@@ -217,17 +281,20 @@ mod tests {
         assert!(jobs.find("../private.img").is_err());
         let active = jobs.find(&a.id).unwrap();
         jobs.close(&a.id).unwrap();
-        assert!(matches!(active.run(), Err("cancelled")));
+        assert!(matches!(active.run(None), Err("cancelled")));
         assert!(jobs.find(&a.id).is_err());
         let b = jobs.open(Mode::Card, &p).unwrap();
         f.set_len(0).unwrap();
-        assert!(matches!(jobs.find(&b.id).unwrap().run(), Err("read_error")));
+        assert!(matches!(
+            jobs.find(&b.id).unwrap().run(None),
+            Err("read_error")
+        ));
         f.set_len(4096).unwrap();
         let c = jobs.open(Mode::Card, &p).unwrap();
         assert!(jobs.close(&b.id).is_err());
         let task = jobs.find(&c.id).unwrap();
-        assert!(matches!(task.run(), Ok(Outcome::Survey { .. })));
-        assert!(matches!(task.run(), Err("already_started")));
+        assert!(matches!(task.run(None), Ok(Outcome::Survey { .. })));
+        assert!(matches!(task.run(None), Err("already_started")));
         assert_eq!(task.progress(), "4096");
         jobs.close(&c.id).unwrap();
         drop((f, active, task));

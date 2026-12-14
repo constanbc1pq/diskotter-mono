@@ -24,3 +24,7 @@ file=p/'PRIVATE_MARKER_NTFS.img'
 if file.exists():assert file.read_bytes()==raw
 else:
     with file.open('xb') as f:f.write(raw)
+
+
+import subprocess, sys
+subprocess.run([sys.executable,'qa/ntfs/folder_fixture.py',p/'FOLDER.img'],check=True)

@@ -2,6 +2,7 @@
 const invoke=window.__TAURI__.core.invoke
 const el=id=>document.getElementById(id)
 const modes={
+ folder:['Scan a folder','Open an NTFS image, then choose the folder where the files were deleted. DiskOtter reads volume metadata first and checks file content only inside your selection.'],
  video:['Check a video copy','Choose an MP4 or MOV file. Check the index, dimensions and track positions without decoding the recording.'],
  card:['Survey a card image','Choose a sector-aligned IMG, DD or RAW file. DiskOtter reads each block and checks for a filesystem signature.'],
  deleted:['Find deleted files','Select a complete NTFS image to look for released records and recycle bin pairs. Files with unconfirmed folders appear under Orphans.'],
@@ -11,6 +12,9 @@ let mode='video',current=null,busy=false
 function controls(locked){
  busy=locked
  el('choose').disabled=locked
+ el('rescope').disabled=locked
+ for(const key of ['folder-query','scope-folder','recursive'])el(key).disabled=locked
+ el('scan-scope').disabled=locked||el('scope-folder').value===''
  el('cancel').hidden=!current||!locked
  document.querySelectorAll('[data-mode]').forEach(b=>b.disabled=locked)
 }
@@ -51,6 +55,15 @@ async function run(){
    el('status').textContent=mode==='video'?'Checking index…':'Reading image…'
    el('progress').hidden=false
    el('progress').removeAttribute('value')
+   if(mode==='folder'){
+     el('status').textContent='Reading folder names…'
+     const names=await invoke('list_folders',{id:ticket.id})
+     if(current!==ticket)return
+     if(!names.length){el('status').textContent='No verified folders found. Try Deleted files to look for orphans.';return}
+     dirs=names
+     showScope()
+     return
+   }
    if(mode==='card')timer=setInterval(async()=>{
      const n=await invoke('progress',{id:ticket.id}).catch(()=>null)
      if(n!==null&&current===ticket)el('progress').value=100*Number(n)/Number(ticket.length)
@@ -61,8 +74,8 @@ async function run(){
    if(!ticket||current===ticket)el('status').textContent=e==='ntfs_unavailable'?'A supported NTFS table could not be read. The image may be incomplete or outside current limits.':e==='raw_image_required'?'Select a sector-aligned IMG, DD or RAW image.':'Unable to read this input. Reopen a stable copy.'
  }finally{
    clearInterval(timer)
-   if(ticket&&!search)await invoke('close_job',{id:ticket.id}).catch(()=>{})
-   if(!search)current=null
+   if(ticket&&!search&&!dirs.length)await invoke('close_job',{id:ticket.id}).catch(()=>{})
+   if(!search&&!dirs.length)current=null
    el('progress').hidden=true
    controls(false)
  }
@@ -85,6 +98,21 @@ async function boot(){
    for(const key of Object.keys(modes)){
      select(key)
      const result=await run()
+     if(key==='folder'){
+       if(!el('recursive').checked||!dirs.includes('Photos'))return
+       el('scope-folder').value=String(dirs.indexOf('Photos'))
+       await scanScope()
+       if(files().length!==4)return
+       await preview(0)
+       if(!el('preview').textContent.includes('local preview'))return
+       picked.add(0)
+       const oldId=current.id
+       await changeScope()
+       if(picked.size||!el('preview').hidden||current.id===oldId)return
+       el('recursive').checked=false
+       await scanScope()
+       if(files().length!==2||files().some(f=>!f.path.startsWith('Photos/')))return
+     }
      if(key==='video'&&result?.report?.findings[0].code!=='no_index')return
      if(key==='card'&&(result?.signature!=='NTFS'||result?.covered!=='65536'))return
      if(key==='deleted'||key==='formatted'){
@@ -97,11 +125,22 @@ async function boot(){
    await invoke('smoke_done')
  }
 }
-let search=null,visible=[],picked=new Set(),previewGeneration=0
+let search=null,visible=[],picked=new Set(),previewGeneration=0,dirs=[]
 function discard(){
  const old=current
  current=null
  if(old)invoke('close_job',{id:old.id}).catch(()=>{})
+ dirs=[]
+ el('recursive').checked=true
+ el('rescope').hidden=el('scope-panel').hidden=true
+ el('scope-folder').replaceChildren()
+ el('scope-hint').textContent=''
+ el('folder-query').value=''
+ el('choose').classList.remove('secondary')
+ if(mode==='folder')el('choose').textContent='Open disk image'
+ clearResults()
+}
+function clearResults(){
  search=null
  previewGeneration++
  el('files').hidden=true
@@ -122,7 +161,7 @@ function renderSearch(out){
  }
  search=out
  el('files').hidden=false
- out.layouts.forEach((v,i)=>el('layout').add(new Option((mode==='formatted'?'Earlier layout '+(i+1):'Deleted records')+' · '+v.cluster_bytes+' B clusters · MFT @ '+v.table_offset,String(i))))
+ out.layouts.forEach((v,i)=>el('layout').add(new Option((mode==='formatted'?'Earlier layout '+(i+1):mode==='folder'?'Selected folder':'Deleted records')+' · '+v.cluster_bytes+' B clusters · MFT @ '+v.table_offset,String(i))))
  changeLayout()
 }
 function changeLayout(){
@@ -133,7 +172,9 @@ function changeLayout(){
  el('resultMsg').textContent=search.export_enabled?'Save to a separate physical disk. Choose up to 1,000 at a time.':'This build supports preview. Separate-disk export requires Windows.'
  const layout=search.layouts[layoutIndex()]
  el('status').textContent=layout.candidates.length+' candidates'
- el('report').textContent=layout.withheld+' records withheld due to conflicts, gaps or unsupported mappings.'
+ const where=mode==='folder'?scopeDescription()+'\n':''
+ el('report').textContent=where+layout.withheld+' records withheld due to conflicts, gaps or unsupported mappings.'
+ if(!layout.candidates.length&&mode==='folder')el('resultMsg').textContent='No verified matches in this scope. Change the folder or use Deleted files for an independent search including orphans.'
  const folders=new Set(files().map(folderOf))
  el('folder').replaceChildren(new Option('All folders',''))
  for(const folder of [...folders].sort())el('folder').add(new Option(folder==='?'?'Orphans':folder,folder))
@@ -205,4 +246,78 @@ el('save').onclick=async()=>{
    if(search)totals()
  }
 }
+function scopeDescription(){
+ const v=el('scope-folder').value
+ if(!v)return 'Choose a folder to start.'
+ return '/'+dirs[Number(v)]+' · '+(el('recursive').checked?'Including subfolders':'This folder only')
+}
+function describeScope(){
+ el('scope-hint').textContent=scopeDescription()
+ el('scan-scope').disabled=busy||!el('scope-folder').value
+}
+function filterDirs(keep=''){
+ const q=el('folder-query').value.toLowerCase().trim()
+ const visible=document.createDocumentFragment()
+ let count=0
+ dirs.forEach((name,i)=>{
+   if(!name.toLowerCase().includes(q))return
+   visible.append(new Option('/'+name,String(i)))
+   count++
+ })
+ el('scope-folder').replaceChildren(visible)
+ el('scope-folder').value=keep
+ describeScope()
+ if(!count)el('scope-hint').textContent='No matching directories. Try another name.'
+}
+function showScope(keep=''){
+ el('scope-panel').hidden=false
+ el('rescope').hidden=true
+ el('folder-query').value=''
+ el('choose').classList.add('secondary')
+ el('choose').textContent='Open another image'
+ el('status').textContent='Choose a folder'
+ el('report').textContent=''
+ filterDirs(keep)
+ el('folder-query').focus()
+}
+async function changeScope(){
+ if(busy||!current)return
+ const keep=el('scope-folder').value
+ controls(true)
+ const previous=current
+ clearResults()
+ try{
+   const next=await invoke('change_folder',{id:previous.id})
+   if(previous!==current){await invoke('close_job',{id:next.id}).catch(()=>{});return}
+   current=next
+   showScope(keep)
+ }catch{
+   discard()
+   el('status').textContent='Please reopen this image.'
+ }finally{controls(false)}
+}
+async function scanScope(){
+ if(!current||busy||!el('scope-folder').value)return
+ const ticket=current
+ const scope={index:Number(el('scope-folder').value),recursive:el('recursive').checked}
+ controls(true)
+ el('scope-panel').hidden=true
+ el('status').textContent='Checking deleted records…'
+ el('report').textContent=scopeDescription()
+ el('progress').hidden=false
+ try{
+   const out=await invoke('start',{id:ticket.id,scope})
+   if(ticket!==current)return
+   render(out)
+   el('rescope').hidden=false
+ }catch{
+   if(ticket!==current)return
+   discard()
+   el('status').textContent='Cannot verify this folder. Reopen the image and choose again.'
+ }finally{el('progress').hidden=true;controls(false)}
+}
+el('folder-query').oninput=()=>filterDirs()
+el('scope-folder').onchange=el('recursive').onchange=describeScope
+el('scan-scope').onclick=scanScope
+el('rescope').onclick=changeScope
 boot().catch(()=>{el('status').textContent='Workspace unavailable'})

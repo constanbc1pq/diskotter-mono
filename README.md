@@ -6,6 +6,7 @@ An early read-only workspace for disk images and video copies. Rust supplies the
 |---|---|
 |MP4 or MOV copy|Check regular AVC track tables and sample offsets. No decode or repair guarantee.|
 |Card image|Read windows, inspect a header signature and detect incomplete reads.|
+|NTFS folder scan|Select a directory in an image before examining deleted content. Include subfolders by default or scan the current level only.|
 |NTFS deletion|Find remaining file records, check allocation conflicts, use sequence numbers for parent paths and show orphans.|
 |NTFS quick format|Look for up to three independent prior layouts with intact historical file tables in the first 512 MiB.|
 |Desktop candidate list|Filter by name and directory, inspect the first bytes, and select files. Windows has an experimental separate-disk copy flow.|
@@ -25,8 +26,13 @@ cargo build --locked -p diskotter
 cargo run --locked -p diskotter -- inspect clip.mp4
 cargo run --locked -p diskotter -- ntfs-index copy.img
 cargo run --locked -p diskotter -- ntfs-deleted copy.img
+cargo run --locked -p diskotter -- ntfs-folders copy.img
+cargo run --locked -p diskotter -- ntfs-folder copy.img Photos
+cargo run --locked -p diskotter -- ntfs-folder copy.img Photos --direct
 cargo run --locked -p diskotter -- ntfs-formatted copy.img
 ```
+
+Use **Scan a folder**, open a complete image, and select an existing folder. The folder name is volume-relative in the CLI. Use the exact spelling returned by ntfs-folders. Scope is checked against parent references and record sequence numbers before reading nonresident content. The MFT, its resident data and the allocation bitmap remain volume-wide. A paired recycle record contributes a historical path hint. Orphans stay in the separate Deleted files flow. Changing the folder or depth clears prior selections.
 
 Index and candidate manifests are private local output. They include paths and hashes. Keep them out of public logs and source control. Current NTFS limits include a self-contained MFT mapping up to 64 MiB, ordinary default streams, up to 8 GiB of content hashing per search and the first supported partition. The tool may decline entire unsupported layouts. Allocation checks cannot prove the content has never changed.
 
@@ -54,4 +60,4 @@ python3 qa/desktop_fixtures.py
 cargo run --locked --manifest-path apps/desktop/Cargo.toml -- --smoke-test
 ```
 
-The smoke harness is debug-only and uses generated regular files. It opens four workspaces, checks a video report, surveys a card and previews a candidate from each NTFS mode. See [evidence](evidence/), the [synthetic test corpus](qa/ntfs/README.md) and [field requirements](docs/field-gates.md). Synthetic results do not estimate real recovery rates. No live acquisition, signing, commercial service, public site or device compatibility claim is included.
+The smoke harness is debug-only and uses generated regular files. It opens five workspaces, checks a video report, surveys a card and previews a candidate from each NTFS mode. See [evidence](evidence/), the [synthetic test corpus](qa/ntfs/README.md) and [field requirements](docs/field-gates.md). Synthetic results do not estimate real recovery rates. No live acquisition, signing, commercial service, public site or device compatibility claim is included.

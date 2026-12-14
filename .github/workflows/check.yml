@@ -32,7 +32,8 @@ jobs:
       - run: cargo build --locked --manifest-path apps/desktop/Cargo.toml
       - run: cargo test --locked --manifest-path apps/desktop/Cargo.toml
       - run: python qa/desktop_fixtures.py
-      - name: Verify all four WebView flows and renderer IPC
+      - run: cargo run --locked -p diskotter-ntfs --example folder_check -- qa/generated/FOLDER.img
+      - name: Verify WebView flows including recursive folder search
         shell: pwsh
         run: |
           $p = Start-Process -FilePath apps/desktop/target/debug/diskotter-desktop.exe -ArgumentList '--smoke-test' -RedirectStandardError err.txt -RedirectStandardOutput ready.txt -PassThru
