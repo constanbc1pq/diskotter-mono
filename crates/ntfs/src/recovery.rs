@@ -319,3 +319,75 @@ pub fn deleted(source: &dyn Source) -> Result<Layout> {
     let mut budget = MAX_HASH;
     build(v, &all, &used, false, &mut budget)
 }
+
+/// Find self-describing earlier MFTs. The current BPB is used for volume bounds
+/// only. Never join a historical record to the current directory tree.
+pub fn formatted(source: &dyn Source) -> Result<Vec<Layout>> {
+    let live = Volume::locate(source)?;
+    let current = records(live)?;
+    let used = Occupied::new(live, &current)?;
+    let mut found = Vec::new();
+    let mut off = 0;
+    let mut budget = MAX_HASH;
+    let mut probes = 0;
+    let limit = live.size.min(512 << 20);
+    while off < limit {
+        let size = (limit - off).min(MAX_WINDOW as u64) as usize;
+        let buf = live.read(off, size)?;
+        for (i, sector) in buf.chunks_exact(512).enumerate() {
+            let pos = off + i as u64 * 512;
+            if pos == live.mft || &sector[..4] != b"FILE" || num::<4>(sector, 44)? != 0 {
+                continue;
+            }
+            probes += 1;
+            if probes > 256 {
+                return Err(Limit);
+            }
+            let record = num::<4>(sector, 28)? as usize;
+            if !(512..=65536).contains(&record)
+                || !record.is_power_of_two()
+                || pos + record as u64 > live.size
+            {
+                continue;
+            }
+            let first = live.read(pos, record)?;
+            for pow in 9..=16 {
+                let cluster = 1u64 << pow;
+                if pos % cluster != 0 || cluster < live.sector as u64 {
+                    continue;
+                }
+                let old = Volume {
+                    record,
+                    cluster,
+                    mft: pos,
+                    ..live
+                };
+                let Ok(head) = parse(old, first.clone()) else {
+                    continue;
+                };
+                if !matches!(head.parts.as_slice(),[Part{data:Data::External{map,..},..}] if map.first().is_some_and(|run|run.off==pos))
+                {
+                    continue;
+                }
+                let Ok(table) = records(old) else { continue };
+                let layout = build(old, &table, &used, true, &mut budget)?;
+                if !layout.candidates.is_empty() {
+                    found.push(layout)
+                }
+                if found.len() >= 16 {
+                    return Err(Limit);
+                }
+                break;
+            }
+        }
+        off += size as u64;
+    }
+    found.sort_by_key(|l| {
+        std::cmp::Reverse((
+            l.candidates.len(),
+            l.candidates.iter().filter(|f| f.path.is_some()).count(),
+        ))
+    });
+    found.truncate(3);
+    Ok(found)
+}

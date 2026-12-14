@@ -15,9 +15,10 @@ fn main() {
                 || action == "packets"
                 || action == "survey"
                 || action == "ntfs-index"
-                || action == "ntfs-deleted")
+                || action == "ntfs-deleted"
+                || action == "ntfs-formatted")
     }) else {
-        eprintln!("usage: diskotter <inspect|packets|survey|ntfs-index|ntfs-deleted> <regular file> [gap-map.json]");
+        eprintln!("usage: diskotter <inspect|packets|survey|ntfs-index|ntfs-formatted|ntfs-deleted> <regular file> [gap-map.json]");
         exit(2);
     };
     let image = Image::open(path).unwrap_or_else(|_| {
@@ -45,6 +46,14 @@ fn main() {
             exit(1)
         });
         println!("{}", serde_json::to_string(&result).unwrap());
+        return;
+    }
+    if action == "ntfs-formatted" {
+        let layouts = diskotter_ntfs::recovery::formatted(&image).unwrap_or_else(|e| {
+            eprintln!("NTFS layout search stopped ({e:?})");
+            exit(1)
+        });
+        println!("{}", serde_json::to_string(&layouts).unwrap());
         return;
     }
     if action == "ntfs-index" {
