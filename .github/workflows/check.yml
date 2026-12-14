@@ -42,6 +42,10 @@ jobs:
           if (Select-String -Path ready.txt,err.txt -SimpleMatch PRIVATE_MARKER -Quiet) { throw 'Sensitive marker in log' }
           Get-Content ready.txt
 
+      - name: Read synthetic Windows NTFS records on a disposable VHD
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        shell: pwsh
+        run: ./qa/windows_vhd.ps1
       - name: Build Windows preview
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: cargo build --release --locked --manifest-path apps/desktop/Cargo.toml

@@ -142,3 +142,6 @@ mod tests {
         assert!(d.validate().is_err());
     }
 }
+
+#[cfg(all(windows, test))]
+mod vhd;

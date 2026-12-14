@@ -112,6 +112,7 @@ dependencies = [
 name = "diskotter-winread"
 version = "0.1.0"
 dependencies = [
+ "diskotter-ntfs",
  "diskotter-source",
  "serde",
  "serde_json",

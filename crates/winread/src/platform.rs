@@ -30,6 +30,18 @@ pub fn inventory() -> Result<Vec<Disk>> {
     let system = system()?;
     let root = system.parent().ok_or(DENIED)?;
     let ps = system.join(r"WindowsPowerShell\v1.0");
+    let script = include_str!("inventory.ps1");
+    #[cfg(test)]
+    let script = script
+        .replace(
+            "Get-Disk | Sort-Object Number",
+            "Get-DiskImage -ImagePath $env:DISKOTTER_CI_SCRATCH | Get-Disk | Sort-Object Number",
+        )
+        .replace(
+            "'USB','SATA','ATA','NVMe','SD','MMC','SAS'",
+            "'File Backed Virtual'",
+        )
+        .replace("if (!$id) { continue }", "if (!$id) { $id='scratch' }");
     let output = std::process::Command::new(ps.join("powershell.exe"))
         .creation_flags(0x08000000)
         .current_dir(&system)
@@ -45,7 +57,7 @@ pub fn inventory() -> Result<Vec<Disk>> {
             "-NoProfile",
             "-NonInteractive",
             "-Command",
-            include_str!("inventory.ps1"),
+            &script,
         ])
         .output()
         .map_err(|_| DENIED)?;
