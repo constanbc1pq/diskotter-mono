@@ -81,6 +81,7 @@ struct Link {
 }
 #[derive(Default, Debug)]
 struct Record {
+    reparse: bool,
     deleted: bool,
     seq: u64,
     base: u64,
@@ -184,6 +185,9 @@ fn parse(v: Volume, mut b: Vec<u8>) -> Result<Record> {
         }
         let a = &b[pos..pos + n];
         pos += n;
+        if kind == 0xc0 {
+            rec.reparse = true;
+        }
         if a[9] != 0 {
             continue;
         }
@@ -283,7 +287,12 @@ fn path(records: &Records, mut id: u64) -> Result<String> {
         names.push(name.as_str());
         id = parent & MASK;
         let folder = records.get(&id).ok_or(Bad)?;
-        if folder.deleted || !folder.dir || folder.seq != parent >> 48 || folder.base != 0 {
+        if folder.reparse
+            || folder.deleted
+            || !folder.dir
+            || folder.seq != parent >> 48
+            || folder.base != 0
+        {
             return Err(Bad);
         }
     }

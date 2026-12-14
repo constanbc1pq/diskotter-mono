@@ -4,6 +4,22 @@ fn main() {
     let mut args = env::args_os().skip(1);
     let action = args.next().unwrap_or_default();
     let path = args.next();
+    let folder = if action == "ntfs-folder" {
+        let Some(folder) = args.next().and_then(|s| s.into_string().ok()) else {
+            eprintln!(
+                "usage: diskotter ntfs-folder <image> <volume-relative-directory> [--direct]"
+            );
+            exit(2)
+        };
+        let recursive = match args.next() {
+            None => true,
+            Some(s) if s == "--direct" => false,
+            _ => exit(2),
+        };
+        Some((folder.replace(char::from(92), "/"), recursive))
+    } else {
+        None
+    };
     let gaps = if action == "ntfs-deleted" {
         args.next()
     } else {
@@ -14,17 +30,43 @@ fn main() {
             && (action == "inspect"
                 || action == "packets"
                 || action == "survey"
+                || action == "ntfs-folders"
+                || folder.is_some()
                 || action == "ntfs-index"
                 || action == "ntfs-deleted"
                 || action == "ntfs-formatted")
     }) else {
-        eprintln!("usage: diskotter <inspect|packets|survey|ntfs-index|ntfs-formatted|ntfs-deleted> <regular file> [gap-map.json]");
+        eprintln!("usage: diskotter <inspect|packets|survey|ntfs-index|ntfs-folders|ntfs-folder|ntfs-formatted|ntfs-deleted> <regular file> [gap-map.json]");
         exit(2);
     };
     let image = Image::open(path).unwrap_or_else(|_| {
         eprintln!("cannot open regular input");
         exit(1)
     });
+    if action == "ntfs-folders" || folder.is_some() {
+        use diskotter_ntfs::recovery::{deleted_in, folders};
+        let dirs = folders(&image).unwrap_or_else(|_| {
+            eprintln!("cannot read NTFS folders");
+            exit(1)
+        });
+        if let Some((name, recursive)) = folder {
+            let selected = dirs
+                .iter()
+                .find(|d| d.path == name.trim_matches('/'))
+                .unwrap_or_else(|| {
+                    eprintln!("no matching folder in this volume");
+                    exit(2)
+                });
+            let result = deleted_in(&image, selected, recursive).unwrap_or_else(|_| {
+                eprintln!("folder no longer available");
+                exit(1)
+            });
+            println!("{}", serde_json::to_string(&result).unwrap());
+        } else {
+            println!("{}", serde_json::to_string(&dirs).unwrap());
+        }
+        return;
+    }
     if action == "ntfs-deleted" {
         let ranges = if let Some(path) = gaps {
             let map = Image::open(path).unwrap_or_else(|_| exit(2));

@@ -1,6 +1,8 @@
 //! Candidate discovery. Paths are local hints, never destination paths.
 use super::*;
 use serde::Serialize;
+mod folders;
+pub use folders::{deleted_in, folders, Folder};
 #[derive(Serialize)]
 pub struct Candidate {
     pub record_id: u64,
@@ -229,7 +231,14 @@ fn candidate(
     };
     Ok((content, length, format!("{:x}", hash.finalize())))
 }
-fn build(v: Volume, all: &Records, used: &Occupied, old: bool, budget: &mut u64) -> Result<Layout> {
+fn build(
+    v: Volume,
+    all: &Records,
+    used: &Occupied,
+    old: bool,
+    budget: &mut u64,
+    scope: Option<folders::Scope<'_>>,
+) -> Result<Layout> {
     let mut layout = Layout {
         cluster_bytes: v.cluster,
         table_offset: v.mft.to_string(),
@@ -238,14 +247,21 @@ fn build(v: Volume, all: &Records, used: &Occupied, old: bool, budget: &mut u64)
     };
     let mut info: BTreeMap<(u64, &str), Vec<&Record>> = BTreeMap::new();
     let recycle = |parent: u64| {
-        all.get(&(parent & MASK)).is_some_and(|p| {
-            p.dir
-                && p.seq == parent >> 48
-                && !p.deleted
-                && p.name
-                    .as_ref()
-                    .is_some_and(|n| n.1.eq_ignore_ascii_case("$Recycle.Bin"))
-        })
+        let Some(node) = all.get(&(parent & MASK)) else {
+            return false;
+        };
+        if !node.dir || node.deleted || node.seq != parent >> 48 || node.reparse {
+            return false;
+        }
+        let Ok(p) = path(all, parent & MASK) else {
+            return false;
+        };
+        let mut names = p.split('/');
+        names
+            .next()
+            .is_some_and(|s| s.eq_ignore_ascii_case("$Recycle.Bin"))
+            && names.next().is_none_or(|s| s.starts_with("S-1-"))
+            && names.next().is_none()
     };
     for f in all.values().filter(|f| f.deleted && !f.dir) {
         if let Some((parent, name)) = &f.name {
@@ -258,23 +274,25 @@ fn build(v: Volume, all: &Records, used: &Occupied, old: bool, budget: &mut u64)
         if id < 16 || r.dir || r.deleted == old || r.base != 0 {
             continue;
         }
-        if layout.candidates.len() >= 10_000 {
-            return Err(Limit);
-        }
         let Some((parent, name)) = &r.name else {
             continue;
         };
         if recycle(*parent) && name.starts_with("$I") {
             continue;
         }
-        let res = parts(all, id, r).and_then(|p| candidate(v, p, used, budget));
-        let (data, length, sha256) = match res {
-            Ok(x) => x,
-            Err(Limit) => return Err(Limit),
-            Err(_) => {
-                layout.withheld += 1;
-                continue;
+        if r.reparse {
+            continue;
+        }
+        let Ok(streams) = parts(all, id, r) else {
+            if scope.is_none() {
+                layout.withheld += 1
             }
+            continue;
+        };
+        let length = match streams.first() {
+            Some(Data::Local(b)) => b.len() as u64,
+            Some(Data::External { logical, .. }) => *logical,
+            None => continue,
         };
         let mut origin = if old {
             "prior_layout"
@@ -295,6 +313,28 @@ fn build(v: Volume, all: &Records, used: &Occupied, old: bool, budget: &mut u64)
                     _ => None,
                 });
         }
+        // Scope first. Never read or hash an out-of-scope file and never
+        // surface an orphan in a folder-only result.
+        if let Some(scope) = scope {
+            let Some(full) = hint.as_deref() else {
+                continue;
+            };
+            if !scope.contains(all, *parent, full, origin == "recycle_pair") {
+                continue;
+            }
+        }
+        if layout.candidates.len() >= 10_000 {
+            return Err(Limit);
+        }
+        let res = candidate(v, streams, used, budget);
+        let (data, length, sha256) = match res {
+            Ok(x) => x,
+            Err(Limit) => return Err(Limit),
+            Err(_) => {
+                layout.withheld += 1;
+                continue;
+            }
+        };
         let name = hint
             .as_deref()
             .and_then(|s| s.rsplit('/').next())
@@ -317,7 +357,7 @@ pub fn deleted(source: &dyn Source) -> Result<Layout> {
     let all = records(v)?;
     let used = Occupied::new(v, &all)?;
     let mut budget = MAX_HASH;
-    build(v, &all, &used, false, &mut budget)
+    build(v, &all, &used, false, &mut budget, None)
 }
 
 /// Find self-describing earlier MFTs. The current BPB is used for volume bounds
@@ -370,7 +410,7 @@ pub fn formatted(source: &dyn Source) -> Result<Vec<Layout>> {
                     continue;
                 }
                 let Ok(table) = records(old) else { continue };
-                let layout = build(old, &table, &used, true, &mut budget)?;
+                let layout = build(old, &table, &used, true, &mut budget, None)?;
                 if !layout.candidates.is_empty() {
                     found.push(layout)
                 }
