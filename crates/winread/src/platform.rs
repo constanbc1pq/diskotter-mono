@@ -67,8 +67,12 @@ pub fn inventory() -> Result<Vec<Disk>> {
     let mut rows: Vec<Disk> = serde_json::from_slice(&output.stdout).map_err(|_| DENIED)?;
     if let Ok(allowed) = std::env::var("DISKOTTER_TEST_VOLUME_ID") {
         for d in &mut rows {
-            d.partitions
-                .retain(|p| p.guid.eq_ignore_ascii_case(&allowed));
+            d.partitions.retain(|p| {
+                p.guid.eq_ignore_ascii_case(&allowed)
+                    || p.guid
+                        .get(11..47)
+                        .is_some_and(|id| id.eq_ignore_ascii_case(&allowed))
+            });
         }
     }
     rows.retain(|d| d.validate().is_ok());

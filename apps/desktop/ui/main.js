@@ -2,7 +2,7 @@
 const invoke=window.__TAURI__.core.invoke
 const el=id=>document.getElementById(id)
 const modes={
- fragments:['Reassemble video fragments','Experimental · Search the first 128 MiB of an image for AVC video with a surviving index. Only unique block matches are shown. A candidate can still contain damaged frames or unrelated audio.'],
+ fragments:['Reassemble video fragments','Experimental · Search the first 128 MiB of an image for AVC video with a surviving index. Gaps split recoverable video into separate silent H.264 excerpts starting at keyframes. A candidate can still contain damaged frames or unrelated audio.'],
  folder:['Scan a folder','Open an NTFS image, then choose the folder where the files were deleted. DiskOtter reads volume metadata first and checks file content only inside your selection.'],
  video:['Check a video copy','Choose an MP4 or MOV file. Check the index, dimensions and track positions with optional local decode verification.'],
  card:['Open a card image','Choose a sector-aligned IMG, DD or RAW file. Find live and deleted FAT32 or exFAT files. Other images get a read-through check.'],
@@ -228,7 +228,7 @@ function renderSearch(out){
  }
  search=out
  el('files').hidden=false
- out.layouts.forEach((v,i)=>el('layout').add(new Option((mode==='fragments'?'AVC · decode unverified':mode==='card'?'Card files':v.candidates[0]?.origin==='anonymous_content'?'Anonymous · contiguous content':mode==='formatted'?'Earlier layout '+(i+1):mode==='folder'?'Selected folder':'Deleted records')+' · Partition @ '+v.volume_offset+' · '+v.cluster_bytes+' B clusters'+(mode==='card'||v.table_offset==='0'?'':' · MFT @ '+v.table_offset),String(i))))
+ out.layouts.forEach((v,i)=>el('layout').add(new Option((v.candidates[0]?.origin==='silent_avc_excerpt_unverified'?'Partial AVC · no audio or timeline':mode==='fragments'?'AVC · decode unverified':mode==='card'?(i===0?'Current card files':'Possible older card layout '+i):v.candidates[0]?.origin==='anonymous_content'?'Anonymous · contiguous content':mode==='formatted'?'Earlier layout '+(i+1):mode==='folder'?'Selected folder':'Deleted records')+' · Partition @ '+v.volume_offset+' · '+v.cluster_bytes+' B clusters'+(mode==='card'||v.table_offset==='0'?'':' · MFT @ '+v.table_offset),String(i))))
  changeLayout()
 }
 function changeLayout(){
@@ -283,7 +283,7 @@ function refresh(keep=false){
    check.setAttribute('aria-label','Select '+file.name)
    check.checked=picked.has(i)
    check.onchange=()=>{if(check.checked)picked.add(i);else picked.delete(i);totals()}
-   btn.textContent=(mode==='card'?(file.origin.includes('deleted')?'[Deleted] ':'[Live] '):'')+(file.path||((file.origin==='anonymous_content'?'No original name · ':'Orphan · ')+file.name))
+   btn.textContent=(mode==='card'?(file.origin.includes('deleted')?'[Deleted] ':file.origin==='previous_card_layout_guess'?'[Historical guess] ':'[Live] '):'')+(file.path||((file.origin==='anonymous_content'?'No original name · ':'Orphan · ')+file.name))
    btn.onclick=()=>preview(i)
    size.textContent=Number(file.length).toLocaleString()+' B'
    row.append(check,btn,size)

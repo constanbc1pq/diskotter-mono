@@ -1,24 +1,7 @@
 //! Only built for the dedicated Windows unit test. A regular build cannot
 //! opt into VHD access or skip the native permission prompt.
 use super::*;
-use diskotter_source::{ReadError, Source};
-use std::os::windows::fs::FileExt;
-struct Scratch(std::fs::File, Disk);
-impl Source for Scratch {
-    fn len(&self) -> u64 {
-        self.1.bytes
-    }
-    fn read(&self, pos: u64, n: usize) -> diskotter_source::Result<Vec<u8>> {
-        let (off, len, skip) = self.1.aligned(pos, n).map_err(|_| ReadError::Bounds)?;
-        let mut buf = vec![0; len + 4096];
-        let pad = buf.as_ptr().align_offset(4096);
-        let block = &mut buf[pad..pad + len];
-        if self.0.seek_read(block, off)? != len {
-            return Err(ReadError::InvalidSource);
-        }
-        Ok(block[skip..skip + n].to_vec())
-    }
-}
+use diskotter_source::Source;
 #[test]
 #[ignore = "only the ephemeral read-only CI volume"]
 fn scratch_vhd() {
@@ -36,9 +19,11 @@ fn scratch_vhd() {
     let chosen = std::path::PathBuf::from(format!(r"{}:\Photos", p.letter));
     let (_, relative, reference) = folder(&chosen).expect("directory file reference");
     assert_eq!(disk_number(&chosen), Ok(d.number));
-    let src = Scratch(
-        platform::device(&d).expect("read-only PhysicalDrive"),
-        d.clone(),
+    let src = Reader::open(d.clone()).expect("scoped command channel");
+    assert!(src.read(0, 512).is_err());
+    assert_eq!(
+        src.read(p.start + 1, 1).unwrap(),
+        src.read(p.start, 512).unwrap()[1..2]
     );
     let v = diskotter_ntfs::recovery::Partition::open(&src, p.start, p.bytes).expect("volume boot");
     let selected = v

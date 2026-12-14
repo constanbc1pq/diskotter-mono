@@ -422,9 +422,8 @@ impl Job {
                 _ if &b[510..] == b"\x55\xaa" => "Boot sector",
                 _ => "Unknown",
             };
-            if let Ok(layout) = recovery::card::scan(self) {
+            if let Ok(found) = recovery::card::layouts(self) {
                 self.check()?;
-                let found = vec![layout];
                 let layouts = serde_json::to_value(&found).map_err(|_| "report_failed")?;
                 *self.results.lock().map_err(|_| "busy")? = Some(Arc::new(found));
                 return Ok(Outcome::Search {

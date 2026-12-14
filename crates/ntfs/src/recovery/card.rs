@@ -151,10 +151,16 @@ fn ex_entry(set: &[u8]) -> Result<Entry> {
 
 impl<'a> Card<'a> {
     fn open(src: &'a dyn Source, base: u64, size: u64) -> Result<Self> {
+        Self::from_header(src, base, size, base)
+    }
+    fn from_header(src: &'a dyn Source, base: u64, size: u64, at: u64) -> Result<Self> {
+        if at < base || at.checked_add(512).is_none_or(|end| end - base > size) {
+            return Err(Bad);
+        }
         if size < 512 || base.checked_add(size).is_none_or(|end| end > src.len()) {
             return Err(Bad);
         }
-        let b = src.read(base, 512)?;
+        let b = src.read(at, 512)?;
         if b[510..] != [85, 170] {
             return Err(Bad);
         }
@@ -165,10 +171,10 @@ impl<'a> Card<'a> {
             }
             let sector = 1u64 << b[108];
             let spc = 1u64 << b[109];
-            if sector * 12 > size {
+            if at - base + sector * 12 > size {
                 return Err(Bad);
             }
-            let boot = read(src, base, sector * 12)?;
+            let boot = read(src, at, sector * 12)?;
             let check = boot[..sector as usize * 11]
                 .iter()
                 .enumerate()
@@ -404,7 +410,17 @@ impl<'a> Card<'a> {
         }
         Ok(entries)
     }
-    fn search(&self) -> Result<Layout> {
+    fn unallocated(&self, run: &Run) -> bool {
+        if run.off < self.heap {
+            return false;
+        }
+        let start = run.off - self.heap;
+        let range = start / self.cluster..(start + run.len).div_ceil(self.cluster);
+        range
+            .into_iter()
+            .all(|c| self.allocated(2 + c).is_ok_and(|occupied| !occupied))
+    }
+    fn search(&self, current: Option<&Card>) -> Result<Layout> {
         let mut result = Layout {
             volume_offset: self.base.to_string(),
             cluster_bytes: self.cluster,
@@ -467,6 +483,10 @@ impl<'a> Card<'a> {
                         continue;
                     }
                 };
+                if current.is_some_and(|live| !runs.iter().all(|r| live.unallocated(r))) {
+                    result.withheld += 1;
+                    continue;
+                }
                 let mut left = file.valid;
                 let mut hash = Sha256::new();
                 for r in &mut runs {
@@ -485,12 +505,16 @@ impl<'a> Card<'a> {
                     continue;
                 }
                 budget -= file.valid;
-                let origin = match (self.ex, file.deleted, file.linear) {
-                    (true, false, _) => "exfat_live",
-                    (false, false, _) => "fat32_live",
-                    (false, true, _) => "fat32_deleted_contiguous_guess",
-                    (true, true, true) => "exfat_deleted_contiguous",
-                    (true, true, false) => "exfat_deleted_chain",
+                let origin = if current.is_some() {
+                    "previous_card_layout_guess"
+                } else {
+                    match (self.ex, file.deleted, file.linear) {
+                        (true, false, _) => "exfat_live",
+                        (false, false, _) => "fat32_live",
+                        (false, true, _) => "fat32_deleted_contiguous_guess",
+                        (true, true, true) => "exfat_deleted_contiguous",
+                        (true, true, false) => "exfat_deleted_chain",
+                    }
                 };
                 result.candidates.push(Candidate {
                     record_id: count,
@@ -506,9 +530,9 @@ impl<'a> Card<'a> {
         Ok(result)
     }
 }
-pub fn scan(src: &dyn Source) -> Result<Layout> {
+fn locate(src: &dyn Source) -> Result<Card<'_>> {
     if let Ok(card) = Card::open(src, 0, src.len()) {
-        return card.search();
+        return Ok(card);
     }
     let header = src.read(0, 512)?;
     if header[510..] != [85, 170] {
@@ -517,7 +541,7 @@ pub fn scan(src: &dyn Source) -> Result<Layout> {
     for e in header[446..510].chunks_exact(16) {
         if matches!(e[4], 7 | 11 | 12 | 27 | 28) {
             if let Ok(card) = Card::open(src, num::<4>(e, 8)? * 512, num::<4>(e, 12)? * 512) {
-                return card.search();
+                return Ok(card);
             }
         }
         if e[4] == 238 {
@@ -551,11 +575,75 @@ pub fn scan(src: &dyn Source) -> Result<Layout> {
                         continue;
                     }
                     if let Ok(card) = Card::open(src, a * sector, (b - a + 1) * sector) {
-                        return card.search();
+                        return Ok(card);
                     }
                 }
             }
         }
     }
     Err(Unsupported)
+}
+
+pub fn scan(src: &dyn Source) -> Result<Layout> {
+    locate(src)?.search(None)
+}
+/// Search a bounded region for surviving boot records. Older data is
+/// withheld unless every physical cluster is free in the active layout.
+pub fn layouts(src: &dyn Source) -> Result<Vec<Layout>> {
+    let live = locate(src)?;
+    let current = live.search(None)?;
+    let mut seen = HashSet::from([(live.base, live.heap, live.cluster, live.root)]);
+    let end = (live.heap + live.cluster * live.count).min(src.len());
+    let limit = (live.base + (32 << 20)).min(end);
+    let mut off = live.base;
+    let mut older = vec![];
+    let mut budget = 32u32;
+    while off < limit && budget > 0 {
+        let n = MAX_WINDOW.min((limit - off) as usize);
+        let data = src.read(off, n)?;
+        for (i, row) in data.chunks_exact(512).enumerate() {
+            if row[510..] != [85, 170] || !matches!(row[0], 0xe9 | 0xeb) {
+                continue;
+            }
+            let at = off + i as u64 * 512;
+            let backup = if &row[3..11] == b"EXFAT   " && (9..=12).contains(&row[108]) {
+                12u64 << row[108]
+            } else if &row[82..90] == b"FAT32   " {
+                num::<2>(row, 50)? * num::<2>(row, 11)?
+            } else {
+                continue;
+            };
+            if at == live.base {
+                continue;
+            }
+            for base in [at.checked_sub(backup), Some(at)].into_iter().flatten() {
+                if base < live.base || budget == 0 {
+                    continue;
+                }
+                budget -= 1;
+                let Ok(card) = Card::from_header(src, base, end - base, at) else {
+                    continue;
+                };
+                if !seen.insert((base, card.heap, card.cluster, card.root)) {
+                    continue;
+                }
+                let Ok(layout) = card.search(Some(&live)) else {
+                    continue;
+                };
+                if !layout.candidates.is_empty() {
+                    older.push(layout)
+                }
+                if older.len() >= 8 {
+                    budget = 0;
+                    break;
+                }
+            }
+        }
+        off += n as u64;
+    }
+    older.sort_by_key(|layout| std::cmp::Reverse(layout.candidates.len()));
+    older.truncate(3);
+    let mut result = vec![current];
+    result.extend(older);
+    Ok(result)
 }

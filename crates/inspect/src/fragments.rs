@@ -34,12 +34,91 @@ fn check_nal(chunk: &[u8], pos: usize, n: usize) -> bool {
     }
     false
 }
+/// Each elementary stream begins with the codec configuration and an IDR.
+/// No synthetic padding, audio or invented timestamps are inserted.
+pub struct Clip {
+    pub source: usize,
+    pub unit: usize,
+    pub first: usize,
+    pub count: usize,
+    pub data: Vec<u8>,
+}
+fn annex_config(b: &[u8]) -> Option<Vec<u8>> {
+    let marker = b.windows(4).position(|s| s == b"avcC")?;
+    let size = word(b, marker.checked_sub(4)?)?;
+    let data = b.get(marker + 4..marker - 4 + size)?;
+    if *data.first()? != 1 || data.get(4)? & 3 != 3 {
+        return None;
+    }
+    let mut pos = 5;
+    let mut out = vec![];
+    for kind in [7, 8] {
+        let n = data.get(pos)? & if kind == 7 { 31 } else { 255 };
+        if n == 0 {
+            return None;
+        }
+        pos += 1;
+        for _ in 0..n {
+            let len = u16::from_be_bytes(data.get(pos..pos + 2)?.try_into().ok()?) as usize;
+            pos += 2;
+            let part = data.get(pos..pos + len)?;
+            if part.first()? & 31 != kind {
+                return None;
+            }
+            out.extend([0, 0, 0, 1]);
+            out.extend(part);
+            pos += len;
+        }
+    }
+    Some(out)
+}
+fn annex_sample(
+    raw: &[u8],
+    slots: &[Option<usize>],
+    unit: usize,
+    mut at: usize,
+    len: usize,
+) -> Option<(bool, Vec<u8>)> {
+    if len > 8 << 20 {
+        return None;
+    }
+    let mut data = Vec::with_capacity(len);
+    while data.len() < len {
+        let off = slots.get(at / unit)?.as_ref()? * unit + at % unit;
+        let n = (unit - at % unit).min(len - data.len());
+        data.extend_from_slice(raw.get(off..off + n)?);
+        at += n
+    }
+    let mut i = 0;
+    let mut idr = false;
+    let mut slice = false;
+    for _ in 0..128 {
+        let n = word(&data, i)?;
+        let typ = *data.get(i + 4)? & 31;
+        if n == 0
+            || i + 4 + n > len
+            || data[i + 4] & 128 != 0
+            || !matches!(typ, 1 | 5 | 6 | 7 | 8 | 9 | 12)
+        {
+            return None;
+        }
+        idr |= typ == 5;
+        slice |= matches!(typ, 1 | 5);
+        data[i..i + 4].copy_from_slice(&[0, 0, 0, 1]);
+        i += n + 4;
+        if i == len {
+            return slice.then_some((idr, data));
+        }
+    }
+    None
+}
 fn solve(
     raw: &[u8],
     unit: usize,
     start: usize,
     movies: &[usize],
     budget: &mut u64,
+    clips: &mut Vec<Clip>,
 ) -> Option<Mapping> {
     let head = raw.get(start..start + unit)?;
     let mut front = false;
@@ -66,11 +145,13 @@ fn solve(
         return None;
     }
     let mut fixed = vec![(0, start / unit)];
+    let mut movie = start;
     let total = if front {
         end
     } else {
         let mut options = movies.iter().copied().filter(|p| p % unit == end % unit);
         let m = options.next()?;
+        movie = m;
         if options.next().is_some() {
             return None;
         }
@@ -125,7 +206,7 @@ fn solve(
     todo.sort_by_key(|&i| std::cmp::Reverse(rules[i].len()));
     for i in todo {
         if rules[i].is_empty() {
-            return None;
+            continue;
         }
         let mut best = None;
         for (k, chunk) in raw.chunks_exact(unit).enumerate() {
@@ -135,13 +216,65 @@ fn solve(
             *budget = budget.checked_sub(1)?;
             if rules[i].iter().all(|&(p, n)| check_nal(chunk, p, n)) {
                 if best.replace(k).is_some() {
-                    return None;
+                    best = None;
+                    break;
                 }
             }
         }
-        let k = best?;
+        let Some(k) = best else { continue };
         slots[i] = Some(k);
         taken.insert(k);
+    }
+    if slots.iter().any(Option::is_none) {
+        let video: Vec<_> = tracks
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| t.kind == "video")
+            .collect();
+        if video.len() != 1 || slots.iter().flatten().count() < 2 {
+            return None;
+        }
+        let config = annex_config(raw.get(movie..(movie + unit).min(raw.len()))?)?;
+        let mut pieces = vec![];
+        let mut current: Option<Clip> = None;
+        for (i, &(_, off, len)) in parsed
+            .packets
+            .iter()
+            .filter(|p| p.0 as usize == video[0].0)
+            .enumerate()
+        {
+            let Some((idr, frame)) = annex_sample(raw, &slots, unit, off as usize, len as usize)
+            else {
+                if let Some(piece) = current.take() {
+                    pieces.push(piece)
+                }
+                if pieces.len() >= 64 {
+                    break;
+                }
+                continue;
+            };
+            if current.is_none() && idr {
+                current = Some(Clip {
+                    source: start,
+                    unit,
+                    first: i,
+                    count: 0,
+                    data: config.clone(),
+                });
+            }
+            if let Some(clip) = &mut current {
+                clip.data.extend(frame);
+                clip.count += 1;
+            }
+        }
+        if let Some(piece) = current {
+            pieces.push(piece)
+        }
+        let score = |parts: &Vec<Clip>| parts.iter().map(|p| p.count).sum::<usize>();
+        if score(&pieces) > score(clips) {
+            *clips = pieces
+        }
+        return None;
     }
     let blocks = slots.into_iter().collect::<Option<Vec<_>>>()?;
     // Revalidate the complete NAL sequence across every join, including a
@@ -165,13 +298,13 @@ fn solve(
     })
 }
 
-pub fn search(raw: &[u8], mut active: impl FnMut() -> bool) -> (Vec<Mapping>, usize) {
+pub fn search(raw: &[u8], mut active: impl FnMut() -> bool) -> (Vec<Mapping>, Vec<Clip>, usize) {
     let mut movies = vec![];
     for (i, &c) in raw.iter().enumerate() {
         if c == b'm' && i >= 4 && raw.get(i..i + 4) == Some(b"moov") {
             movies.push(i - 4);
             if movies.len() > 2048 {
-                return (vec![], 1);
+                return (vec![], vec![], 1);
             }
         }
     }
@@ -179,6 +312,8 @@ pub fn search(raw: &[u8], mut active: impl FnMut() -> bool) -> (Vec<Mapping>, us
     let mut rejected = 0;
     let mut found = vec![];
     let mut occupied = vec![];
+    let mut clips = vec![];
+    let mut remaining = 128usize << 20;
     for (block, chunk) in raw.chunks_exact(4096).enumerate() {
         if &chunk[4..8] != b"ftyp" {
             continue;
@@ -188,11 +323,19 @@ pub fn search(raw: &[u8], mut active: impl FnMut() -> bool) -> (Vec<Mapping>, us
             break;
         }
         let start = block * 4096;
+        let mut partial = vec![];
         let mapping = [65536, 32768, 131072, 16384, 8192, 4096]
             .into_iter()
             .filter(|n| start % n == 0)
-            .find_map(|unit| solve(raw, unit, start, &movies, &mut budget));
+            .find_map(|unit| solve(raw, unit, start, &movies, &mut budget, &mut partial));
         let Some(map) = mapping else {
+            for clip in partial {
+                if clip.data.len() > remaining || clips.len() >= 256 {
+                    break;
+                }
+                remaining -= clip.data.len();
+                clips.push(clip);
+            }
             rejected += 1;
             continue;
         };
@@ -212,5 +355,5 @@ pub fn search(raw: &[u8], mut active: impl FnMut() -> bool) -> (Vec<Mapping>, us
         occupied.extend(ranges);
         found.push(map);
     }
-    (found, rejected)
+    (found, clips, rejected)
 }

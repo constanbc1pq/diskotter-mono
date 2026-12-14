@@ -33,6 +33,7 @@ fn main() {
                 || action == "check-file"
                 || action == "survey"
                 || action == "card-files"
+                || action == "card-layouts"
                 || action == "video-fragments"
                 || action == "ntfs-folders"
                 || folder.is_some()
@@ -40,7 +41,7 @@ fn main() {
                 || action == "ntfs-deleted"
                 || action == "ntfs-formatted")
     }) else {
-        eprintln!("usage: diskotter <inspect|packets|verify-media|check-file|survey|card-files|video-fragments|ntfs-index|ntfs-folders|ntfs-folder|ntfs-formatted|ntfs-deleted> <regular file> [gap-map.json]");
+        eprintln!("usage: diskotter <inspect|packets|verify-media|check-file|survey|card-files|card-layouts|video-fragments|ntfs-index|ntfs-folders|ntfs-folder|ntfs-formatted|ntfs-deleted> <regular file> [gap-map.json]");
         exit(2);
     };
     let image = Image::open(path).unwrap_or_else(|_| {
@@ -66,6 +67,11 @@ fn main() {
         let result =
             diskotter_ntfs::recovery::video_fragments(&image, || true).unwrap_or_else(|_| exit(1));
         println!("{}", serde_json::to_string(&result).unwrap());
+        return;
+    }
+    if action == "card-layouts" {
+        let layouts = diskotter_ntfs::recovery::card::layouts(&image).unwrap_or_else(|_| exit(1));
+        println!("{}", serde_json::to_string(&layouts).unwrap());
         return;
     }
     if action == "card-files" {

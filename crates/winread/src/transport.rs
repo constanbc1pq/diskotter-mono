@@ -15,11 +15,12 @@ use std::{
     sync::Mutex,
     time::{Duration, Instant},
 };
+#[cfg(not(test))]
+use windows_sys::Win32::UI::{Shell::*, WindowsAndMessaging::*};
 use windows_sys::Win32::{
     Foundation::*,
     Storage::FileSystem::*,
     System::{Pipes::*, Threading::*},
-    UI::{Shell::*, WindowsAndMessaging::*},
 };
 fn wide(s: impl AsRef<std::ffi::OsStr>) -> Vec<u16> {
     s.as_ref().encode_wide().chain(Some(0)).collect()
@@ -48,25 +49,7 @@ fn launch(id: uuid::Uuid) -> Result<File> {
         return Err(DENIED);
     }
     let pipe = unsafe { File::from_raw_handle(raw) };
-    let verb = wide("runas");
-    let exe = wide(std::env::current_exe().map_err(|_| DENIED)?);
-    let args = wide(format!("{FLAG} {id}"));
-    let cwd = wide(platform::system()?);
-    let mut shell = SHELLEXECUTEINFOW {
-        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
-        fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC,
-        lpVerb: verb.as_ptr(),
-        lpFile: exe.as_ptr(),
-        lpParameters: args.as_ptr(),
-        lpDirectory: cwd.as_ptr(),
-        nShow: SW_HIDE,
-        ..Default::default()
-    };
-    // SAFETY: all strings and the request live through the synchronous call.
-    if unsafe { ShellExecuteExW(&mut shell) } == 0 || shell.hProcess.is_null() {
-        return Err("permission_cancelled");
-    }
-    let process = unsafe { OwnedHandle::from_raw_handle(shell.hProcess) };
+    let process = spawn_broker(id)?;
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         // SAFETY: these are live process and synchronous server handles.
@@ -112,6 +95,31 @@ impl Reader {
         req[4..8].copy_from_slice(&partition.to_le_bytes());
         req[8..].copy_from_slice(&disk.fingerprint());
         pipe.write_all(&req).map_err(|_| DENIED)?;
+        let deadline = Instant::now() + Duration::from_secs(180);
+        loop {
+            let mut available = 0;
+            // SAFETY: only the pending count is requested from the owned pipe.
+            if unsafe {
+                PeekNamedPipe(
+                    pipe.as_raw_handle(),
+                    null_mut(),
+                    0,
+                    null_mut(),
+                    &mut available,
+                    null_mut(),
+                )
+            } == 0
+            {
+                return Err(CHANGED);
+            }
+            if available > 0 {
+                break;
+            }
+            if Instant::now() >= deadline {
+                return Err("permission_cancelled");
+            }
+            std::thread::sleep(Duration::from_millis(40));
+        }
         let mut ok = [0];
         pipe.read_exact(&mut ok).map_err(|_| CHANGED)?;
         if ok[0] == 2 {
@@ -172,6 +180,7 @@ fn peer(pipe: &File) -> Result<()> {
     }
     Ok(())
 }
+#[cfg(not(test))]
 fn approve(d: &Disk) -> bool {
     let parts = d
         .partitions
@@ -224,6 +233,9 @@ pub fn serve() -> Result<()> {
     if args.next().is_some() {
         return Err(DENIED);
     }
+    serve_session(id)
+}
+fn serve_session(id: uuid::Uuid) -> Result<()> {
     let mut pipe = OpenOptions::new()
         .read(true)
         .write(true)
@@ -251,6 +263,14 @@ pub fn serve() -> Result<()> {
         Ok(d)
     };
     let d = lookup()?;
+    #[cfg(test)]
+    if d.bus != "File Backed Virtual"
+        || d.bytes > 130 << 20
+        || std::env::var("RUNNER_ENVIRONMENT").as_deref() != Ok("github-hosted")
+    {
+        return Err(DENIED);
+    }
+    #[cfg(not(test))]
     if !approve(&d) {
         let _ = pipe.write_all(&[2]);
         return Err(DENIED);
@@ -273,4 +293,59 @@ pub fn serve() -> Result<()> {
             .map_err(|_| DENIED)?;
     }
     Ok(())
+}
+
+#[cfg(not(test))]
+fn spawn_broker(id: uuid::Uuid) -> Result<OwnedHandle> {
+    let verb = wide("runas");
+    let exe = wide(std::env::current_exe().map_err(|_| DENIED)?);
+    let args = wide(format!("{FLAG} {id}"));
+    let cwd = wide(platform::system()?);
+    let mut shell = SHELLEXECUTEINFOW {
+        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC,
+        lpVerb: verb.as_ptr(),
+        lpFile: exe.as_ptr(),
+        lpParameters: args.as_ptr(),
+        lpDirectory: cwd.as_ptr(),
+        nShow: SW_HIDE,
+        ..Default::default()
+    };
+    // SAFETY: all strings and the request live through the synchronous call.
+    if unsafe { ShellExecuteExW(&mut shell) } == 0 || shell.hProcess.is_null() {
+        return Err("permission_cancelled");
+    }
+    let process = unsafe { OwnedHandle::from_raw_handle(shell.hProcess) };
+    Ok(process)
+}
+#[cfg(test)]
+fn spawn_broker(id: uuid::Uuid) -> Result<OwnedHandle> {
+    if std::env::var("RUNNER_ENVIRONMENT").as_deref() != Ok("github-hosted") {
+        return Err(DENIED);
+    }
+    let child = std::process::Command::new(std::env::current_exe().map_err(|_| DENIED)?)
+        .env("DISKOTTER_VHD_PIPE", id.to_string())
+        .args([
+            "--exact",
+            "transport::vhd_child",
+            "--ignored",
+            "--nocapture",
+        ])
+        .spawn()
+        .map_err(|_| DENIED)?;
+    Ok(OwnedHandle::from(child))
+}
+#[cfg(test)]
+#[test]
+#[ignore = "only the ephemeral read-only CI volume"]
+fn vhd_child() {
+    assert_eq!(
+        std::env::var("RUNNER_ENVIRONMENT").unwrap(),
+        "github-hosted"
+    );
+    let id = std::env::var("DISKOTTER_VHD_PIPE")
+        .unwrap()
+        .parse()
+        .unwrap();
+    serve_session(id).unwrap()
 }

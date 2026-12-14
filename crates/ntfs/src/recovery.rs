@@ -71,23 +71,94 @@ impl Candidate {
         }
     }
 }
+// Resolve the unnamed $MFT data stream incrementally. An extension record
+// must already be addressable through verified runs. Never scan arbitrary
+// disk offsets looking for a convenient matching record number.
+fn table_runs(v: Volume, first: &Record) -> Result<Vec<Run>> {
+    let mut runs = vec![];
+    if first.links.is_empty() {
+        let [Part {
+            data: Data::External { first: 0, map, .. },
+            ..
+        }] = first.parts.as_slice()
+        else {
+            return Err(Unsupported);
+        };
+        return Ok(map.clone());
+    }
+    let mut expected = 0u64;
+    for link in &first.links {
+        let id = link.reference & MASK;
+        if link.vcn != expected || expected == 0 && id != 0 {
+            return Err(Bad);
+        }
+        let extra;
+        let rec = if id == 0 {
+            first
+        } else {
+            let mut skip = id.checked_mul(v.record as u64).ok_or(Bad)?;
+            let mut buf = Vec::with_capacity(v.record);
+            for r in &runs {
+                let r: &Run = r;
+                if skip >= r.len {
+                    skip -= r.len;
+                    continue;
+                }
+                let n = (v.record - buf.len()).min((r.len - skip) as usize);
+                buf.extend(v.read(r.off + skip, n)?);
+                skip = 0;
+                if buf.len() == v.record {
+                    break;
+                }
+            }
+            if buf.len() != v.record {
+                return Err(Unsupported);
+            }
+            extra = parse(v, buf)?;
+            if extra.base != first.seq << 48 || extra.deleted || extra.dir {
+                return Err(Bad);
+            }
+            &extra
+        };
+        if rec.seq != link.reference >> 48 {
+            return Err(Bad);
+        }
+        let part = rec
+            .parts
+            .iter()
+            .find(|p| p.ident == link.ident)
+            .ok_or(Bad)?;
+        let Data::External {
+            first: lo,
+            last,
+            map,
+            ..
+        } = &part.data
+        else {
+            return Err(Bad);
+        };
+        if *lo != expected || runs.len() + map.len() > 65536 {
+            return Err(Bad);
+        }
+        runs.extend_from_slice(map);
+        expected = last.checked_add(1).ok_or(Bad)?;
+    }
+    Ok(runs)
+}
 fn records(v: Volume) -> Result<Records> {
     let first = parse(v, v.read(v.mft, v.record)?)?;
-    if first.deleted
-        || first.name.as_ref().map(|x| x.1.as_str()) != Some("$MFT")
-        || first.parts.len() != 1
-        || !first.links.is_empty()
+    if first.deleted || first.base != 0 || first.name.as_ref().map(|x| x.1.as_str()) != Some("$MFT")
     {
         return Err(Unsupported);
     }
-    let d = &first.parts[0].data;
-    let Data::External { map, .. } = d else {
-        return Err(Bad);
-    };
+    let map = table_runs(v, &first)?;
     if map.first().map(|r| r.off) != Some(v.mft) {
         return Err(Bad);
     }
-    let Data::External { logical, .. } = d else {
+    let Data::External {
+        first: 0, logical, ..
+    } = &first.parts.first().ok_or(Bad)?.data
+    else {
         return Err(Bad);
     };
     if *logical > 2u64 << 30
@@ -102,7 +173,7 @@ fn records(v: Volume) -> Result<Records> {
     let mut id = 0u64;
     let mut carry = Vec::new();
     let mut pending = None;
-    visit(v, map, *logical, |chunk| {
+    visit(v, &map, *logical, |chunk| {
         if pending.is_some() {
             return;
         }
@@ -577,7 +648,7 @@ pub fn video_fragments(src: &dyn Source, active: impl FnMut() -> bool) -> Result
         let n = MAX_WINDOW.min(len as usize - buf.len());
         buf.extend(src.read(buf.len() as u64, n)?)
     }
-    let (maps, rejected) = diskotter_inspect::fragments::search(&buf, active);
+    let (maps, clips, rejected) = diskotter_inspect::fragments::search(&buf, active);
     let mut groups = BTreeMap::new();
     for map in maps {
         let id = (map.blocks[0] * map.unit) as u64;
@@ -615,5 +686,32 @@ pub fn video_fragments(src: &dyn Source, active: impl FnMut() -> bool) -> Result
             data: Content::Ranges(runs),
         });
     }
-    Ok(groups.into_values().collect())
+    let mut layouts: Vec<_> = groups.into_values().collect();
+    let mut parts = BTreeMap::new();
+    for clip in clips {
+        let l = parts.entry(clip.unit).or_insert_with(|| Layout {
+            cluster_bytes: clip.unit as u64,
+            table_offset: "0".into(),
+            volume_offset: "0".into(),
+            limited: len < src.len(),
+            candidates: vec![],
+            withheld: rejected,
+        });
+        l.candidates.push(Candidate {
+            record_id: clip.source as u64,
+            name: format!(
+                "excerpt-{:012x}-samples-{}-{}.h264",
+                clip.source,
+                clip.first,
+                clip.first + clip.count - 1
+            ),
+            path: None,
+            length: clip.data.len().to_string(),
+            sha256: format!("{:x}", Sha256::digest(&clip.data)),
+            origin: "silent_avc_excerpt_unverified",
+            data: Content::Local(clip.data),
+        });
+    }
+    layouts.extend(parts.into_values());
+    Ok(layouts)
 }
