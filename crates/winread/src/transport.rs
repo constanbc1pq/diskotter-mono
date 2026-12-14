@@ -100,7 +100,9 @@ impl Reader {
     pub fn open(disk: Disk) -> Result<Self> {
         disk.validate()?;
         let mut pipe = launch(uuid::Uuid::new_v4())?;
-        let partition = if disk.partitions.len() == 1 {
+        let partition = if disk.whole() {
+            u32::MAX
+        } else if disk.partitions.len() == 1 {
             disk.partitions[0].number
         } else {
             0
@@ -195,8 +197,13 @@ fn approve(d: &Disk) -> bool {
         .filter(|c| !c.is_control() && c.is_ascii())
         .take(80)
         .collect();
+    let parts = if d.whole() {
+        format!("ENTIRE DISK IMAGE / 整盘成像（包含所有分区和未分配空间）\n{parts}")
+    } else {
+        parts
+    };
     let title = wide("DiskOtter · Read-only access / 只读授权");
-    let msg=wide(format!("PhysicalDrive{}  ·  {}  {}  ({} MiB)\n\n{}\n\nAllow read-only access to these partitions for this scan?\n仅授权本次只读访问以上分区？请确认盘号及盘符。",d.number,model,d.bus,d.bytes>>20,parts));
+    let msg=wide(format!("PhysicalDrive{}  ·  {}  {}  ({} MiB)\n\n{}\n\nAllow read-only access to this source for this job?\n仅授权本次只读访问以上来源？请确认盘号及盘符。",d.number,model,d.bus,d.bytes>>20,parts));
     // SAFETY: both strings are terminated for the life of this modal dialog.
     unsafe {
         MessageBoxW(
@@ -232,8 +239,12 @@ pub fn serve() -> Result<()> {
         let d = inventory()?
             .into_iter()
             .find(|d| d.number == number)
-            .ok_or(CHANGED)?
-            .select((part != 0).then_some(part))?;
+            .ok_or(CHANGED)?;
+        let d = match part {
+            u32::MAX => d.imaging()?,
+            0 => d.ntfs()?,
+            n => d.select(Some(n))?,
+        };
         if req[8..] != d.fingerprint() {
             return Err(CHANGED);
         }

@@ -16,6 +16,7 @@ type Result<T> = std::result::Result<T, &'static str>;
 #[serde(rename_all = "snake_case")]
 pub enum Mode {
     Video,
+    Imaging,
     Card,
     Deleted,
     Folder,
@@ -69,6 +70,9 @@ pub struct Job {
 pub struct Jobs(Arc<Mutex<Option<Arc<Job>>>>);
 impl Jobs {
     pub fn open(&self, mode: Mode, path: &Path) -> Result<Ticket> {
+        if mode == Mode::Imaging {
+            return Err("invalid_mode");
+        }
         let image = Image::open(path).map_err(|_| "regular_file_required")?;
         let len = image.len();
         if mode != Mode::Video {
@@ -111,13 +115,16 @@ impl Jobs {
     }
     #[cfg(windows)]
     pub fn open_disk(&self, id: &str, mode: Mode) -> Result<Ticket> {
-        if !matches!(mode, Mode::Deleted | Mode::Formatted) {
+        if !matches!(mode, Mode::Deleted | Mode::Formatted | Mode::Imaging) {
             return Err("invalid_mode");
         }
         self.open_live(mode, Binding::selected(id)?, Default::default())
     }
     #[cfg(windows)]
     fn open_live(&self, mode: Mode, binding: Binding, path: std::path::PathBuf) -> Result<Ticket> {
+        if binding.disk.whole() != (mode == Mode::Imaging) {
+            return Err("invalid_mode");
+        }
         let source = crate::live::Reader::open(binding.disk.clone())?;
         binding.confirm(&path)?;
         let ticket = Ticket {
@@ -205,6 +212,21 @@ impl Job {
             return Ok(b.disk.number);
         }
         crate::export::disk(&self.path)
+    }
+    #[cfg(windows)]
+    pub fn imaging_id(&self) -> Result<String> {
+        let b = self
+            .binding
+            .as_ref()
+            .filter(|b| b.disk.whole() && self.mode == Mode::Imaging)
+            .ok_or("invalid_mode")?;
+        if self.started.swap(true, Ordering::AcqRel) {
+            return Err("already_started");
+        }
+        Ok(b.disk.fingerprint()[..16]
+            .iter()
+            .map(|n| format!("{n:02x}"))
+            .collect())
     }
     pub fn progress(&self) -> String {
         self.progress.load(Ordering::Relaxed).to_string()
@@ -304,7 +326,7 @@ impl Job {
         Ok((found, 0))
     }
     pub fn run(&self, scope: Option<Selection>) -> Result<Outcome> {
-        if scope.is_some() != (self.mode == Mode::Folder) {
+        if self.mode == Mode::Imaging || scope.is_some() != (self.mode == Mode::Folder) {
             return Err("invalid_scope");
         }
         self.check()?;

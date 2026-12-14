@@ -2,7 +2,7 @@
 <title>DiskOtter · Read-only workspace</title><link rel="stylesheet" href="main.css"></head>
 <body><header><strong>DiskOtter</strong><span>Local workspace &nbsp; / &nbsp; Read only</span></header>
 <main><aside><small>INPUT TYPE</small>
-<button data-mode="video" aria-pressed="true">Video copy</button><button data-mode="card">Card image</button>
+<button data-mode="video" aria-pressed="true">Video copy</button><button data-mode="card">Cards &amp; imaging</button>
 <small>NTFS RECOVERY</small><button data-mode="folder">Scan a folder</button><button data-mode="deleted">Deleted files</button><button data-mode="formatted">Quick format</button>
 <p>For unstable drives, stop repeated reads. Work on a separate image or copy.</p></aside>
 <section><small>DISKOTTER &nbsp; / &nbsp; DIAGNOSTICS</small><h1 id="heading">Check a video copy</h1>
@@ -10,9 +10,9 @@
 <div class="box"><div id="status" role="status">Ready</div><progress hidden id="progress" max="100"></progress>
 <div id="report"></div>
 <div id="drives" hidden>
-<label for="disk">Physical disk or partition</label>
+<label id="disk-label" for="disk">Physical disk or partition</label>
 <select id="disk"><option value="">Refresh to find eligible drives</option></select>
-<p>Only healthy non-system disks are available. Pause writes to the source. Confirm the disk number in the read-only access dialog.</p>
+<p id="disk-note">Only healthy non-system disks are available. Pause writes to the source. Confirm the disk number in the read-only access dialog.</p>
 <button id="scan-disk" class="primary" disabled>Scan selected disk</button>
 <button id="refresh-disks">Refresh disks</button>
 </div>

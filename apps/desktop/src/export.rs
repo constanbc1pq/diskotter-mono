@@ -9,7 +9,7 @@ type Result<T> = std::result::Result<T, &'static str>;
 
 #[cfg(windows)]
 pub(crate) fn disk(path: &Path) -> Result<u32> {
-    diskotter_winread::disk_number(path).map_err(|_| "unknown_disk")
+    diskotter_winread::check_destination(path).map_err(|_| "unknown_disk")
 }
 #[cfg(not(windows))]
 pub(crate) fn disk(_: &Path) -> Result<u32> {
@@ -108,4 +108,102 @@ fn names_are_single_components() {
         assert!(!leaf.contains([':', '/', '\\']));
         assert_ne!(leaf, safe_leaf(1, name));
     }
+}
+
+/// A .partial is the checkpoint. Never skip over an unknown sector or use
+/// a length alone as proof that a pre-existing prefix belongs to the source.
+#[cfg(windows)]
+pub fn image(job: &Job, dir: &Path) -> Result<String> {
+    use diskotter_source::{Source, MAX_WINDOW};
+    use std::{fs::OpenOptions, os::windows::fs::OpenOptionsExt};
+    let stamp = job.imaging_id()?;
+    let target = dir.canonicalize().map_err(|_| "invalid_folder")?;
+    let dest = disk(dir)?;
+    if dest == job.source_disk()? || disk(&target)? != dest {
+        return Err("same_disk");
+    }
+    let name = format!("DiskOtter-{stamp}");
+    let part = target.join(format!("{name}.partial"));
+    let done = target.join(format!("{name}.img"));
+    if done.try_exists().map_err(|_| "invalid_folder")? {
+        return Err("already_exists");
+    }
+    job.confirm_source()?;
+    let resume = part.try_exists().map_err(|_| "invalid_folder")?;
+    if resume && disk(&part)? != dest {
+        return Err("unknown_disk");
+    }
+    let mut file = OpenOptions::new()
+        .read(true)
+        .append(true)
+        .create_new(!resume)
+        .custom_flags(0x00200000)
+        .share_mode(0)
+        .open(&part)
+        .map_err(|_| "cannot_create")?;
+    diskotter_winread::regular_unique(&file)?;
+    let prior = file.metadata().map_err(|_| "invalid_folder")?.len();
+    let len = job.len();
+    if prior > len {
+        return Err("checkpoint_mismatch");
+    }
+    if fs2::available_space(&target).map_err(|_| "space_unknown")?
+        < (len - prior).saturating_add(1 << 20)
+    {
+        return Err("no_space");
+    }
+    let mut offset = 0;
+    let mut hash = Sha256::new();
+    let mut buf = vec![0u8; MAX_WINDOW];
+    let mut last = std::time::Instant::now();
+    let mut written = 0;
+    while offset < len {
+        job.check()?;
+        let left = if offset < prior {
+            prior - offset
+        } else {
+            len - offset
+        };
+        let n = left.min(MAX_WINDOW as u64) as usize;
+        let data = job.read(offset, n).map_err(|_| "image_interrupted")?;
+        if offset < prior {
+            file.read_exact(&mut buf[..n])
+                .map_err(|_| "checkpoint_mismatch")?;
+            if data != buf[..n] {
+                return Err("checkpoint_mismatch");
+            }
+        } else {
+            file.write_all(&data).map_err(|_| "write_failed")?;
+            written += n;
+            if written >= 64 << 20 || last.elapsed().as_secs() >= 5 {
+                file.sync_data().map_err(|_| "write_failed")?;
+                written = 0;
+                last = std::time::Instant::now();
+            }
+        }
+        hash.update(&data);
+        offset += n as u64;
+    }
+    file.sync_all().map_err(|_| "write_failed")?;
+    file.rewind().map_err(|_| "verify_failed")?;
+    let mut readback = Sha256::new();
+    loop {
+        job.check()?;
+        let n = file.read(&mut buf).map_err(|_| "verify_failed")?;
+        if n == 0 {
+            break;
+        }
+        readback.update(&buf[..n])
+    }
+    let digest = hash.finalize();
+    if digest != readback.finalize() {
+        return Err("verify_failed");
+    }
+    job.confirm_source()?;
+    if disk(&target)? != dest {
+        return Err("unknown_disk");
+    }
+    drop(file);
+    diskotter_winread::finish_image(&part, &done)?;
+    Ok(format!("{name}.img · SHA-256 {digest:x}"))
 }

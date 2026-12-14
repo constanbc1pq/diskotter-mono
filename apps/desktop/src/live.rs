@@ -18,7 +18,7 @@ fn choices() -> &'static Mutex<HashMap<String, Disk>> {
     CHOICES.get_or_init(Default::default)
 }
 
-pub fn list() -> Result<Vec<Choice>> {
+pub fn list(imaging: bool) -> Result<Vec<Choice>> {
     let mut cache = HashMap::new();
     let mut rows = Vec::new();
     let mut push = |disk: Disk, label: String| {
@@ -39,8 +39,14 @@ pub fn list() -> Result<Vec<Choice>> {
             d.bus,
             d.bytes as f64 / 1073741824.0
         );
+        if imaging {
+            if let Ok(full) = d.imaging() {
+                push(full, format!("{name} · Full disk image"))
+            }
+            continue;
+        }
         if ntfs > 0 {
-            push(d.clone(), format!("{name} · All {ntfs} NTFS partitions"));
+            push(d.ntfs()?, format!("{name} · All {ntfs} NTFS partitions"));
         }
         for p in d
             .partitions
@@ -110,7 +116,12 @@ impl Binding {
             .into_iter()
             .find(|m| m.number == d.number)
             .ok_or(CHANGED)?;
-        let now = now.select((d.partitions.len() == 1).then_some(d.partitions[0].number))?;
+        let now = if d.whole() {
+            now.imaging()?
+        } else {
+            now.ntfs()?
+                .select((d.partitions.len() == 1).then_some(d.partitions[0].number))?
+        };
         if &now != d {
             return Err(CHANGED);
         }

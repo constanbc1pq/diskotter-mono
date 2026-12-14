@@ -28,7 +28,9 @@ jobs:
         with:
           path: apps/desktop/target
           key: desktop-${{ runner.os }}-${{ hashFiles('apps/desktop/Cargo.lock') }}-${{ github.sha }}
-          restore-keys: desktop-${{ runner.os }}-${{ hashFiles('apps/desktop/Cargo.lock') }}-
+          restore-keys: |
+            desktop-${{ runner.os }}-${{ hashFiles('apps/desktop/Cargo.lock') }}-
+            desktop-${{ runner.os }}-
       - run: cargo build --locked --manifest-path apps/desktop/Cargo.toml
       - run: cargo test --locked --manifest-path apps/desktop/Cargo.toml
       - run: python qa/desktop_fixtures.py

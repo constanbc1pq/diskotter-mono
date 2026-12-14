@@ -6,7 +6,7 @@ const modes={
  video:['Check a video copy','Choose an MP4 or MOV file. Check the index, dimensions and track positions without decoding the recording.'],
  card:['Survey a card image','Choose a sector-aligned IMG, DD or RAW file. DiskOtter reads each block and checks for a filesystem signature.'],
  deleted:['Find deleted files','Select a complete NTFS image to look for released records and recycle bin pairs. Files with unconfirmed folders appear under Orphans.'],
- formatted:['Find a previous volume','Search the first 512 MiB of the NTFS partition for surviving original file tables. Earlier layouts stay separate from the current folders.']
+ formatted:['Find a previous volume','Search the first 512 MiB of the NTFS partition for surviving file tables and contiguous JPEG or MP4 data in free space. Earlier layouts stay separate from the current folders.']
 }
 let mode='video',current=null,busy=false,localEnabled=false,liveFolder=false
 function controls(locked){
@@ -24,7 +24,12 @@ function controls(locked){
 function select(key){
  discard()
  mode=key
- el('drives').hidden=!localEnabled||!['deleted','formatted'].includes(key)
+ el('drives').hidden=!localEnabled||!['deleted','formatted','card'].includes(key)
+ el('disk').replaceChildren(new Option('Refresh to find eligible drives',''))
+ el('scan-disk').disabled=true
+ el('scan-disk').textContent=key==='card'?'Create or resume image':'Scan selected disk'
+ el('disk-label').textContent=key==='card'?'USB or SD drive · full image':'Physical disk or partition'
+ el('disk-note').textContent=key==='card'?'Imaging reads the entire device. Choose another disk with enough free space. To resume, select the same destination folder. Only verified images receive the IMG extension.':'Only healthy non-system drives are available. Pause writes to the source. Confirm the disk number in Windows.'
  el('choose-local').hidden=mode!=='folder'||!localEnabled
  document.querySelectorAll('[data-mode]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.mode===key)))
  el('heading').textContent=modes[key][0]
@@ -48,6 +53,13 @@ function render(out){
  }
 }
 const accessErrors={
+ already_exists:'An image already exists. Choose another folder to start a new copy.',
+ checkpoint_mismatch:'Source bytes differ from the saved prefix. The partial image was left untouched.',
+ same_disk:'Choose a destination on another physical disk.',
+ unknown_disk:'Cannot verify a direct physical disk for the destination.',
+ no_space:'Not enough free space. Choose a different destination.',
+ image_interrupted:'Read failed. Imaging paused at the first unreadable block. Assess the drive before retrying.',
+ verify_failed:'Read-back verification failed. The partial image has not been promoted.',
  permission_cancelled:'Access cancelled. No disk was opened.',
  volume_unavailable:'Choose a healthy, unlocked, non-system disk. Check permissions or open an image.',
  reparse_point:'Choose a direct local folder without junctions or symbolic links.',
@@ -64,9 +76,9 @@ el('refresh-disks').onclick=async()=>{
  el('status').textContent='Looking for eligible disks…'
  el('disk').replaceChildren(new Option('Choose a physical disk or partition',''))
  try{
-   const list=await invoke('physical_disks')
+   const list=await invoke('physical_disks',{imaging:mode==='card'})
    for(const row of list)el('disk').add(new Option(row.label,row.id))
-   el('status').textContent=list.length?'Choose a source':'No eligible NTFS drive found. You can still open an image.'
+   el('status').textContent=list.length?'Choose a source':'No eligible drive found. You can still open an image.'
  }catch(e){el('status').textContent=accessErrors[e]||'Disk discovery failed. Open an image instead.'}
  finally{controls(false)}
 }
@@ -83,7 +95,7 @@ async function run(local=false,diskId=null){
      el('status').textContent='Confirm read-only access in Windows…'
      el('disk').replaceChildren(new Option('Refresh to find eligible drives',''))
    }
-   ticket=diskId?await invoke('choose_disk',{id:diskId,mode}):local?await invoke('choose_local_folder'):await invoke('choose',{mode})
+   ticket=diskId?await invoke('choose_disk',{id:diskId,mode:mode==='card'?'imaging':mode}):local?await invoke('choose_local_folder'):await invoke('choose',{mode})
    liveFolder=local
    if(!ticket){el('status').textContent='Ready';return}
    current=ticket
@@ -103,10 +115,22 @@ async function run(local=false,diskId=null){
    timer=setInterval(async()=>{
      const n=await invoke('progress',{id:ticket.id}).catch(()=>null)
      if(n!==null&&current===ticket){
-       if(mode==='card')el('progress').value=100*Number(n)/Number(ticket.length)
+       if(mode==='card'){
+         el('progress').value=100*Number(n)/Number(ticket.length)
+         if(diskId&&Number(n)>0)el('status').textContent=n===ticket.length?'Reading back the image…':'Imaging · '+(Number(n)/1048576).toFixed(1)+' MiB read'
+       }
        else el('status').textContent='Scanning · '+(Number(n)/1048576).toFixed(1)+' MiB read'
      }
    },250)
+   if(diskId&&mode==='card'){
+     el('status').textContent='Choose another disk · '+(Number(ticket.length)/1073741824).toFixed(2)+' GiB required'
+     const receipt=await invoke('image_disk',{id:ticket.id})
+     if(current===ticket){
+       el('status').textContent=receipt?'Image verified':'Imaging cancelled'
+       el('report').textContent=receipt||''
+     }
+     return
+   }
    const out=await invoke('start',{id:ticket.id})
    if(current===ticket){render(out);return out}
  }catch(e){
@@ -203,7 +227,7 @@ function renderSearch(out){
  }
  search=out
  el('files').hidden=false
- out.layouts.forEach((v,i)=>el('layout').add(new Option((mode==='formatted'?'Earlier layout '+(i+1):mode==='folder'?'Selected folder':'Deleted records')+' · Partition @ '+v.volume_offset+' · '+v.cluster_bytes+' B clusters · MFT @ '+v.table_offset,String(i))))
+ out.layouts.forEach((v,i)=>el('layout').add(new Option((v.candidates[0]?.origin==='anonymous_content'?'Anonymous · contiguous content':mode==='formatted'?'Earlier layout '+(i+1):mode==='folder'?'Selected folder':'Deleted records')+' · Partition @ '+v.volume_offset+' · '+v.cluster_bytes+' B clusters'+(v.table_offset==='0'?'':' · MFT @ '+v.table_offset),String(i))))
  changeLayout()
 }
 function changeLayout(){
@@ -219,7 +243,7 @@ function changeLayout(){
  if(!layout.candidates.length&&mode==='folder')el('resultMsg').textContent='No verified matches in this scope. Change the folder or use Deleted files for an independent search including orphans.'
  const folders=new Set(files().map(folderOf))
  el('folder').replaceChildren(new Option('All folders',''))
- for(const folder of [...folders].sort())el('folder').add(new Option(folder==='?'?'Orphans':folder,folder))
+ for(const folder of [...folders].sort())el('folder').add(new Option(folder==='?'?'No verified path':folder,folder))
  refresh()
 }
 function totals(){
@@ -257,7 +281,7 @@ function refresh(keep=false){
    check.setAttribute('aria-label','Select '+file.name)
    check.checked=picked.has(i)
    check.onchange=()=>{if(check.checked)picked.add(i);else picked.delete(i);totals()}
-   btn.textContent=file.path||('Orphan · '+file.name)
+   btn.textContent=file.path||((file.origin==='anonymous_content'?'No original name · ':'Orphan · ')+file.name)
    btn.onclick=()=>preview(i)
    size.textContent=Number(file.length).toLocaleString()+' B'
    row.append(check,btn,size)

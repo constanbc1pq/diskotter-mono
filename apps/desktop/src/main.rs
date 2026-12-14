@@ -36,14 +36,15 @@ fn local_folder_enabled() -> bool {
 }
 
 #[tauri::command]
-async fn physical_disks() -> Result<serde_json::Value, &'static str> {
+async fn physical_disks(imaging: bool) -> Result<serde_json::Value, &'static str> {
     #[cfg(windows)]
     if !smoke() {
-        let rows = tauri::async_runtime::spawn_blocking(live::list)
+        let rows = tauri::async_runtime::spawn_blocking(move || live::list(imaging))
             .await
             .map_err(|_| "worker_failed")??;
         return serde_json::to_value(rows).map_err(|_| "report_failed");
     }
+    let _ = imaging;
     Err("windows_only")
 }
 #[tauri::command]
@@ -97,7 +98,7 @@ async fn choose(mode: Mode, jobs: State<'_, Jobs>) -> Result<Option<Ticket>, &'s
         let name = match mode {
             Mode::Video => "PRIVATE_MARKER.mp4",
             Mode::Folder => "FOLDER.img",
-            Mode::Card => "PRIVATE_MARKER.img",
+            Mode::Card | Mode::Imaging => "PRIVATE_MARKER.img",
             Mode::Deleted | Mode::Formatted => "PRIVATE_MARKER_NTFS.img",
         };
         return jobs
@@ -190,6 +191,29 @@ async fn save_candidates(
         .await
         .map_err(|_| "worker_failed")?
 }
+#[tauri::command]
+async fn image_disk(id: String, jobs: State<'_, Jobs>) -> Result<Option<String>, &'static str> {
+    let job = jobs.find(&id)?;
+    #[cfg(windows)]
+    {
+        let Some(dir) = rfd::AsyncFileDialog::new()
+            .set_title("Choose another physical disk for the full image")
+            .pick_folder()
+            .await
+        else {
+            return Ok(None);
+        };
+        return tauri::async_runtime::spawn_blocking(move || export::image(&job, dir.path()))
+            .await
+            .map_err(|_| "worker_failed")?
+            .map(Some);
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = job;
+        Err("windows_only")
+    }
+}
 fn main() {
     #[cfg(windows)]
     if std::env::args_os()
@@ -207,6 +231,7 @@ fn main() {
             local_folder_enabled,
             choose_local_folder,
             physical_disks,
+            image_disk,
             choose_disk,
             start,
             list_folders,

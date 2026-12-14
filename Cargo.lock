@@ -84,6 +84,7 @@ name = "diskotter-ntfs"
 version = "0.1.0"
 dependencies = [
  "crc32fast",
+ "diskotter-inspect",
  "diskotter-source",
  "serde",
  "sha2",

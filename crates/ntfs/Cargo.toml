@@ -8,3 +8,4 @@ diskotter-source.workspace=true
 serde.workspace=true
 sha2.workspace=true
 crc32fast="1"
+diskotter-inspect.workspace=true

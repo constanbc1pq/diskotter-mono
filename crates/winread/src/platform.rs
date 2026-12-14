@@ -203,3 +203,72 @@ pub(crate) fn device(d: &Disk) -> Result<File> {
     }
     Ok(handle)
 }
+
+/// Refuse virtual disks, storage pools and layered drives whose backing media
+/// could be on the source disk. This is also checked for image inputs.
+#[allow(non_upper_case_globals)]
+pub fn check_destination(path: &Path) -> Result<u32> {
+    let n = disk_number(path)?;
+    let handle = OpenOptions::new()
+        .access_mode(0)
+        .share_mode(3)
+        .open(format!(r"\\.\PhysicalDrive{n}"))
+        .map_err(|_| DENIED)?;
+    let input = STORAGE_PROPERTY_QUERY {
+        PropertyId: StorageDeviceProperty,
+        QueryType: PropertyStandardQuery,
+        ..Default::default()
+    };
+    let mut out = [0u8; 4096];
+    let mut written = 0;
+    // SAFETY: fixed property query, output capacity passed in bytes. Extract
+    // the bus field by offset to avoid casting a possibly unaligned buffer.
+    if unsafe {
+        DeviceIoControl(
+            handle.as_raw_handle(),
+            IOCTL_STORAGE_QUERY_PROPERTY,
+            (&input as *const STORAGE_PROPERTY_QUERY).cast(),
+            size_of::<STORAGE_PROPERTY_QUERY>() as u32,
+            out.as_mut_ptr().cast(),
+            out.len() as u32,
+            &mut written,
+            ptr::null_mut(),
+        )
+    } == 0
+    {
+        return Err(DENIED);
+    }
+    let offset = std::mem::offset_of!(STORAGE_DEVICE_DESCRIPTOR, BusType);
+    if (written as usize) < offset + 4 {
+        return Err(DENIED);
+    }
+    let bus = i32::from_le_bytes(out[offset..offset + 4].try_into().unwrap());
+    if !matches!(
+        bus,
+        BusTypeUsb | BusTypeSata | BusTypeAta | BusTypeSd | BusTypeMmc | BusTypeSas | BusTypeNvme
+    ) {
+        return Err(DENIED);
+    }
+    Ok(n)
+}
+pub fn regular_unique(file: &File) -> Result<()> {
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    // SAFETY: synchronous query of a live handle.
+    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0
+        || info.nNumberOfLinks != 1
+        || info.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY) != 0
+    {
+        return Err(DENIED);
+    }
+    Ok(())
+}
+pub fn finish_image(from: &Path, to: &Path) -> Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    let from: Vec<_> = from.as_os_str().encode_wide().chain(Some(0)).collect();
+    let to: Vec<_> = to.as_os_str().encode_wide().chain(Some(0)).collect();
+    // SAFETY: terminated paths; MoveFileW never replaces an existing file.
+    if unsafe { MoveFileW(from.as_ptr(), to.as_ptr()) } == 0 {
+        return Err("cannot_commit");
+    }
+    Ok(())
+}

@@ -1,6 +1,7 @@
 //! Candidate discovery. Paths are local hints, never destination paths.
 use super::*;
 use serde::Serialize;
+mod carve;
 mod folders;
 pub use folders::{deleted_in, folders, Folder};
 #[derive(Serialize)]
@@ -441,12 +442,20 @@ fn formatted_volume(live: Volume) -> Result<Vec<Layout>> {
     let mut off = 0;
     let mut budget = MAX_HASH;
     let mut probes = 0;
+    let mut hits = vec![];
     let limit = live.size.min(512 << 20);
     while off < limit {
         let size = (limit - off).min(MAX_WINDOW as u64) as usize;
         let buf = live.read(off, size)?;
         for (i, sector) in buf.chunks_exact(512).enumerate() {
             let pos = off + i as u64 * 512;
+            if hits.len() < 4096 {
+                if sector.starts_with(&[255, 216, 255]) {
+                    hits.push((pos, true))
+                } else if &sector[4..8] == b"ftyp" {
+                    hits.push((pos, false))
+                }
+            }
             if pos == live.mft || &sector[..4] != b"FILE" || num::<4>(sector, 44)? != 0 {
                 continue;
             }
@@ -500,5 +509,11 @@ fn formatted_volume(live: Volume) -> Result<Vec<Layout>> {
         ))
     });
     found.truncate(3);
+    if !hits.is_empty() {
+        let raw = carve::extract(live, &used, &hits, &mut budget)?;
+        if !raw.candidates.is_empty() {
+            found.push(raw)
+        }
+    }
     Ok(found)
 }

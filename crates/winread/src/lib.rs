@@ -25,6 +25,8 @@ pub struct Disk {
     pub bus: String,
     // Never include these values in renderer replies, command lines or logs.
     identity: String,
+    #[serde(default)]
+    whole: bool,
     pub partitions: Vec<Partition>,
 }
 impl Disk {
@@ -78,6 +80,26 @@ impl Disk {
         copy.validate()?;
         Ok(copy)
     }
+    pub fn imaging(&self) -> Result<Self> {
+        if !matches!(self.bus.as_str(), "USB" | "SD" | "MMC")
+            || std::env::var_os("DISKOTTER_TEST_VOLUME_ID").is_some()
+        {
+            return Err(DENIED);
+        }
+        self.validate()?;
+        let mut full = self.clone();
+        full.whole = true;
+        Ok(full)
+    }
+    pub fn whole(&self) -> bool {
+        self.whole
+    }
+    pub fn ntfs(&self) -> Result<Self> {
+        let mut d = self.clone();
+        d.partitions.retain(|p| p.fs.eq_ignore_ascii_case("NTFS"));
+        d.validate()?;
+        Ok(d)
+    }
     pub fn fingerprint(&self) -> [u8; 32] {
         Sha256::digest(serde_json::to_vec(self).expect("inventory is serializable")).into()
     }
@@ -95,9 +117,12 @@ impl Disk {
             .ok_or(DENIED)?
             / sector
             * sector;
-        if !self.partitions.iter().any(|p| {
-            p.start <= base && p.start.checked_add(p.bytes).is_some_and(|last| last >= end)
-        }) {
+        if end > self.bytes
+            || (!self.whole
+                && !self.partitions.iter().any(|p| {
+                    p.start <= base && p.start.checked_add(p.bytes).is_some_and(|last| last >= end)
+                }))
+        {
             return Err(DENIED);
         }
         Ok((base, (end - base) as usize, (pos - base) as usize))
@@ -108,7 +133,9 @@ mod platform;
 #[cfg(windows)]
 mod transport;
 #[cfg(windows)]
-pub use platform::{disk_number, folder, inventory};
+pub use platform::{
+    check_destination, disk_number, finish_image, folder, inventory, regular_unique,
+};
 #[cfg(windows)]
 pub use transport::{serve, Reader};
 #[cfg(test)]
@@ -119,6 +146,7 @@ mod tests {
         let mut d = Disk {
             number: 3,
             identity: "fixture".into(),
+            whole: false,
             bytes: 1 << 20,
             sector: 512,
             model: "demo".into(),
