@@ -3,7 +3,48 @@
 use super::{inspect, Status};
 use std::collections::HashSet;
 
+/// Comparative hint only. A matching timeline cannot prove common origin.
+#[derive(serde::Serialize, Clone)]
+pub struct VideoProfile {
+    pub width: u16,
+    pub height: u16,
+    pub samples: u32,
+    pub duration_ms: u64,
+    pub possible_proxy: bool,
+}
+impl VideoProfile {
+    fn from_tracks(tracks: &[super::Track]) -> Option<Self> {
+        let mut videos = tracks.iter().filter(|t| t.kind == "video");
+        let v = videos.next()?;
+        let (width, height) = v.dimensions?;
+        let duration_ms = v.duration_ms.parse().ok()?;
+        if videos.next().is_some()
+            || width == 0
+            || height == 0
+            || duration_ms == 0
+            || v.samples == 0
+        {
+            return None;
+        }
+        Some(Self {
+            width,
+            height,
+            duration_ms,
+            samples: v.samples,
+            possible_proxy: false,
+        })
+    }
+    fn smaller_than(&self, other: &Self) -> bool {
+        let (w, h) = (u64::from(self.width), u64::from(self.height));
+        let (x, y) = (u64::from(other.width), u64::from(other.height));
+        self.samples == other.samples
+            && self.duration_ms.abs_diff(other.duration_ms) <= 40
+            && 2 * w * h <= x * y
+            && (w * y).abs_diff(x * h) * 100 <= x * h
+    }
+}
 pub struct Mapping {
+    pub profile: Option<VideoProfile>,
     pub bytes: usize,
     pub blocks: Vec<usize>,
     pub unit: usize,
@@ -37,6 +78,7 @@ fn check_nal(chunk: &[u8], pos: usize, n: usize) -> bool {
 /// Each elementary stream begins with the codec configuration and an IDR.
 /// No synthetic padding, audio or invented timestamps are inserted.
 pub struct Clip {
+    pub profile: Option<VideoProfile>,
     pub source: usize,
     pub unit: usize,
     pub first: usize,
@@ -120,6 +162,7 @@ fn solve(
     movies: &[usize],
     budget: &mut u64,
     clips: &mut Vec<Clip>,
+    active: &mut impl FnMut() -> bool,
 ) -> Option<Mapping> {
     let head = raw.get(start..start + unit)?;
     let mut front = false;
@@ -211,6 +254,9 @@ fn solve(
         }
         let mut best = None;
         for (k, chunk) in raw.chunks_exact(unit).enumerate() {
+            if k % 1024 == 0 && !active() {
+                return None;
+            }
             if taken.contains(&k) {
                 continue;
             }
@@ -244,6 +290,9 @@ fn solve(
             .filter(|p| p.0 as usize == video[0].0)
             .enumerate()
         {
+            if i % 512 == 0 && !active() {
+                return None;
+            }
             let Some((idr, frame)) = annex_sample(raw, &slots, unit, off as usize, len as usize)
             else {
                 if let Some(piece) = current.take() {
@@ -256,6 +305,7 @@ fn solve(
             };
             if current.is_none() && idr {
                 current = Some(Clip {
+                    profile: VideoProfile::from_tracks(tracks),
                     source: start,
                     unit,
                     first: i,
@@ -292,6 +342,7 @@ fn solve(
         }
     }
     Some(Mapping {
+        profile: VideoProfile::from_tracks(tracks),
         bytes: total,
         blocks,
         unit,
@@ -303,6 +354,9 @@ fn solve(
 pub fn search(raw: &[u8], mut active: impl FnMut() -> bool) -> (Vec<Mapping>, Vec<Clip>, usize) {
     let mut movies = vec![];
     for (i, &c) in raw.iter().enumerate() {
+        if i % (1 << 20) == 0 && !active() {
+            return (vec![], vec![], 1);
+        }
         if c == b'm' && i >= 4 && raw.get(i..i + 4) == Some(b"moov") {
             movies.push(i - 4);
             if movies.len() > 2048 {
@@ -329,7 +383,17 @@ pub fn search(raw: &[u8], mut active: impl FnMut() -> bool) -> (Vec<Mapping>, Ve
         let mapping = [65536, 32768, 131072, 16384, 8192, 4096]
             .into_iter()
             .filter(|n| start % n == 0)
-            .find_map(|unit| solve(raw, unit, start, &movies, &mut budget, &mut partial));
+            .find_map(|unit| {
+                solve(
+                    raw,
+                    unit,
+                    start,
+                    &movies,
+                    &mut budget,
+                    &mut partial,
+                    &mut active,
+                )
+            });
         let Some(map) = mapping else {
             for clip in partial {
                 if clip.data.len() > remaining || clips.len() >= 256 {
@@ -356,6 +420,20 @@ pub fn search(raw: &[u8], mut active: impl FnMut() -> bool) -> (Vec<Mapping>, Ve
         }
         occupied.extend(ranges);
         found.push(map);
+    }
+    // A larger stream might only have an excerpt. Its original index still
+    // helps prevent mistaking a complete smaller proxy for the main file.
+    let profiles: Vec<_> = found
+        .iter()
+        .filter_map(|m| m.profile.clone())
+        .chain(clips.iter().filter_map(|c| c.profile.clone()))
+        .collect();
+    for profile in found
+        .iter_mut()
+        .filter_map(|m| m.profile.as_mut())
+        .chain(clips.iter_mut().filter_map(|c| c.profile.as_mut()))
+    {
+        profile.possible_proxy = profiles.iter().any(|other| profile.smaller_than(other));
     }
     (found, clips, rejected)
 }

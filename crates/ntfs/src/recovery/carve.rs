@@ -128,6 +128,7 @@ pub(super) fn extract(
     budget: &mut u64,
 ) -> Result<Layout> {
     let mut layout = Layout {
+        excluded: vec![],
         volume_offset: v.start.to_string(),
         cluster_bytes: v.cluster,
         table_offset: "0".into(),
@@ -164,6 +165,7 @@ pub(super) fn extract(
         after = start + len;
         let suffix = if photo { "jpg" } else { "mp4" };
         layout.candidates.push(Candidate {
+            profile: None,
             samples: None,
             record_id: start,
             name: format!("anonymous-{start:012x}.{suffix}"),

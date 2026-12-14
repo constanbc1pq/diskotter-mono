@@ -8,7 +8,7 @@ All counts below apply to generated inputs in this repository's engineering work
 |Export|All [ten image scopes](../evidence/C07.md) rejected the same virtual disk. A separate destination accepted the selected copies twice, reused one batch directory and retained the source image hash. A cancelled job rejected a further save. Ten additional selection sets reloaded after rescanning. An edited destination was left untouched.|The test configuration permits virtual media. Release code requires a supported physical bus.|
 |NTFS records|60/60 deleted hashes, 40/40 assessable paths, 20/20 unsafe cases excluded. Quick format matched 30/30 for each cluster-size group and all six historical tables were in the first three results.|The generator preserves old records. Real formatting may overwrite them.|
 |Anonymous extraction|Five JPEG and five MP4 files matched. An allocated decoy was excluded.|Contiguous files on an image with a readable allocation bitmap.|
-|Card metadata|Both FAT32 and exFAT matched 30 live and 20 deleted records each, and excluded five conflicts each.|Generated structures only. Six additional embedded old boot signatures across three cluster sizes per format ranked first. These simplified images are not camera reformats.|
+|Card metadata|Both FAT32 and exFAT matched 30 live and 20 deleted records each, and excluded five conflicts each.|Generated structures only. With two embedded old layouts, both remained visible in six [card cases](../evidence/D01.md). These simplified images are not camera reformats.|
 |AVC reconstruction|Group A matched 24/24 intact targets and group B matched 30/36. The six corrupt cases still looked plausible from the index alone. With the opt-in decoder, all six were flagged as failed decodes.|Existing synthetic groups. No new camera footage or independent blind score. Excerpts are unverified elementary streams.|
 |Separate synthetic layouts|17/20 interleaved and 18/20 shuffled matched the complete reference sets. No whole candidate was returned for 10 ambiguous and 10 erased inputs.|Generated after the initial experiments. No independent scoring or real camera claims. See [sparse cases](../evidence/C06.md).|
 |Format checks|For each of JPEG, DOCX and XLSX, 20 generated inputs passed the specific image or package checks and 10 truncated or missing-part inputs remained unverified.|The Office fixtures contain minimal required XML parts. Missing pages and semantic correctness are outside this check.|
@@ -22,6 +22,9 @@ Use a private scratch directory outside the repository. The media cases need FFm
 ```sh
 cargo build --release --locked -p diskotter
 python3 qa/card_check.py target/release/diskotter "$SCRATCH"
+python3 qa/old_card_check.py target/release/diskotter "$SCRATCH"
+# Unix only. The profile check records child RSS with the resource module.
+python3 qa/profile_check.py target/release/diskotter "$SCRATCH"
 python3 qa/ntfs/raw_check.py target/release/diskotter "$SCRATCH"
 python3 qa/fragment_check.py target/release/diskotter "$SCRATCH"
 python3 qa/parts_check.py target/release/diskotter "$SCRATCH"

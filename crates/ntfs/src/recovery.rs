@@ -15,6 +15,8 @@ pub struct SampleWindow {
 #[derive(Serialize)]
 pub struct Candidate {
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub profile: Option<diskotter_inspect::fragments::VideoProfile>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub samples: Option<SampleWindow>,
     pub record_id: u64,
     pub name: String,
@@ -30,7 +32,15 @@ enum Content {
     Ranges(Vec<Run>),
 }
 #[derive(Serialize)]
+pub struct ExcludedSpan {
+    pub start: String,
+    pub end: String,
+    pub reason: &'static str,
+}
+#[derive(Serialize)]
 pub struct Layout {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub excluded: Vec<ExcludedSpan>,
     pub volume_offset: String,
     pub limited: bool,
     pub cluster_bytes: u64,
@@ -386,6 +396,7 @@ fn build(
     scope: Option<folders::Scope<'_>>,
 ) -> Result<Layout> {
     let mut layout = Layout {
+        excluded: vec![],
         volume_offset: v.start.to_string(),
         limited: false,
         cluster_bytes: v.cluster,
@@ -495,6 +506,7 @@ fn build(
             .unwrap_or(name)
             .to_string();
         layout.candidates.push(Candidate {
+            profile: None,
             samples: None,
             record_id: id,
             name,
@@ -713,6 +725,7 @@ pub fn video_fragments(src: &dyn Source, active: impl Fn() -> bool) -> Result<Ve
             };
         }
         let l = groups.entry(map.unit).or_insert_with(|| Layout {
+            excluded: vec![],
             cluster_bytes: map.unit as u64,
             table_offset: "0".into(),
             volume_offset: "0".into(),
@@ -721,6 +734,7 @@ pub fn video_fragments(src: &dyn Source, active: impl Fn() -> bool) -> Result<Ve
             withheld: rejected,
         });
         l.candidates.push(Candidate {
+            profile: map.profile,
             samples: None,
             record_id: id,
             name: format!(
@@ -738,6 +752,7 @@ pub fn video_fragments(src: &dyn Source, active: impl Fn() -> bool) -> Result<Ve
     let mut parts = BTreeMap::new();
     for clip in clips {
         let l = parts.entry(clip.unit).or_insert_with(|| Layout {
+            excluded: vec![],
             cluster_bytes: clip.unit as u64,
             table_offset: "0".into(),
             volume_offset: "0".into(),
@@ -746,6 +761,7 @@ pub fn video_fragments(src: &dyn Source, active: impl Fn() -> bool) -> Result<Ve
             withheld: rejected,
         });
         l.candidates.push(Candidate {
+            profile: clip.profile,
             samples: Some(SampleWindow {
                 first: clip.first,
                 count: clip.count,

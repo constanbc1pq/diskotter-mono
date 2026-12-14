@@ -270,6 +270,18 @@ function changeLayout(){
  el('status').textContent=layout.candidates.length+' candidates'
  const where=mode==='folder'?scopeDescription()+'\n':''
  el('report').textContent=where+(search.skipped_partitions?search.skipped_partitions+' partitions unread. ':'')+(layout.limited?'Partial results · scan limit reached. ':'')+layout.withheld+' records withheld due to conflicts, gaps or unsupported mappings.'
+ if(layout.excluded?.length){
+   const details=document.createElement('details')
+   const summary=document.createElement('summary'),list=document.createElement('ol')
+   summary.textContent=layout.excluded.length+' blocked mappings · first conflicting range per file'
+   for(const span of layout.excluded){
+     const row=document.createElement('li')
+     row.textContent=(span.reason==='allocated_now'?'In use':'Allocation unknown')+' · '+span.start+' → '+span.end+' (exclusive)'
+     list.append(row)
+   }
+   details.append(summary,list)
+   el('report').append(details)
+ }
  if(!layout.candidates.length&&mode==='folder')el('resultMsg').textContent='No verified matches in this scope. Change the folder or use Deleted files for an independent search including orphans.'
  el('category').value=''
  el('origin').replaceChildren(new Option('All recovery methods',''))
@@ -289,7 +301,9 @@ let page=0
 const perPage=100
 el('back').onclick=()=>{page--;refresh(true)}
 el('next').onclick=()=>{page++;refresh(true)}
-function category(name){
+function category(file){
+ const name=file.name
+ if(file.profile?.possible_proxy)return 'proxy'
  if(/\.lrv$|(?:^|[_.-])proxy[_.-]/i.test(name))return 'proxy'
  if(/\.(mp4|mov|m4v|avi|mkv|h264|mts)$/i.test(name))return 'video'
  if(/\.(jpg|jpeg|png|tif|tiff|heic|dng|cr2)$/i.test(name))return 'photo'
@@ -305,7 +319,7 @@ function refresh(keep=false){
  files().forEach((file,i)=>{
    if(folder&&folderOf(file)!==folder)return
    if(el('origin').value&&file.origin!==el('origin').value)return
-   if(el('category').value&&category(file.name)!==el('category').value)return
+   if(el('category').value&&category(file)!==el('category').value)return
    if(!(file.path||file.name).toLowerCase().includes(q))return
    visible.push(i)
  })
@@ -328,7 +342,7 @@ function refresh(keep=false){
    if(mode==='fragments')btn.textContent=(file.samples?'[Silent excerpt] ':'[Reconstructed] ')+file.name
    if(file.origin==='avc_decode_failed')btn.textContent='[Decode failed] '+file.name
    if(file.origin==='avc_decoded_origin_unverified')btn.textContent='[Decoded] '+file.name
-   if(category(file.name)==='proxy')btn.textContent='[Possible proxy] '+btn.textContent
+   if(category(file)==='proxy')btn.textContent='[Possible proxy] '+btn.textContent
    btn.onclick=()=>preview(i)
    size.textContent=Number(file.length).toLocaleString()+' B'
    row.append(check,btn,size)
@@ -350,6 +364,9 @@ function showEvidence(item,evidence,spans){
    return element
  }
  line('b',file.path||file.name)
+ if(file.profile){
+   line('p',file.profile.width+' × '+file.profile.height+(file.profile.possible_proxy?' · Possible proxy. Another indexed track has a larger frame size, similar timing and the same sample count. The two may be unrelated.':' · Original recording quality unknown.'))
+ }
  if(file.samples){
    const total=file.samples.total
    const windows=files().map((f,i)=>({f,i})).filter(({f})=>f.samples&&f.record_id===file.record_id&&f.samples.total===total)

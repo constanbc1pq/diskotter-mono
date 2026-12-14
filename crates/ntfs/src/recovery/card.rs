@@ -410,18 +410,39 @@ impl<'a> Card<'a> {
         }
         Ok(entries)
     }
-    fn unallocated(&self, run: &Run) -> bool {
+    // First conflicting cluster intersection in each old run. The current
+    // allocation map is authoritative. A missing entry never implies free space.
+    fn conflict(&self, run: &Run) -> Option<ExcludedSpan> {
+        let stop = run.off.saturating_add(run.len);
+        let span = |lo: u64, hi: u64, reason| ExcludedSpan {
+            start: lo.to_string(),
+            end: hi.to_string(),
+            reason,
+        };
         if run.off < self.heap {
-            return false;
+            return Some(span(run.off, stop.min(self.heap), "allocation_unknown"));
         }
-        let start = run.off - self.heap;
-        let range = start / self.cluster..(start + run.len).div_ceil(self.cluster);
-        range
-            .into_iter()
-            .all(|c| self.allocated(2 + c).is_ok_and(|occupied| !occupied))
+        let mut pos = run.off;
+        while pos < stop {
+            let i = (pos - self.heap) / self.cluster;
+            let end = self
+                .heap
+                .saturating_add((i + 1).saturating_mul(self.cluster))
+                .min(stop);
+            if i >= self.count {
+                return Some(span(pos, stop, "allocation_unknown"));
+            }
+            match self.allocated(i + 2) {
+                Ok(false) => pos = end,
+                Ok(true) => return Some(span(pos, end, "allocated_now")),
+                Err(_) => return Some(span(pos, end, "allocation_unknown")),
+            }
+        }
+        None
     }
     fn search(&self, current: Option<&Card>) -> Result<Layout> {
         let mut result = Layout {
+            excluded: vec![],
             volume_offset: self.base.to_string(),
             cluster_bytes: self.cluster,
             table_offset: (self.heap - self.base).to_string(),
@@ -483,7 +504,14 @@ impl<'a> Card<'a> {
                         continue;
                     }
                 };
-                if current.is_some_and(|live| !runs.iter().all(|r| live.unallocated(r))) {
+                if let Some(span) =
+                    current.and_then(|live| runs.iter().find_map(|r| live.conflict(r)))
+                {
+                    if result.excluded.len() < 1024 {
+                        result.excluded.push(span);
+                    } else {
+                        result.limited = true;
+                    }
                     result.withheld += 1;
                     continue;
                 }
@@ -517,6 +545,7 @@ impl<'a> Card<'a> {
                     }
                 };
                 result.candidates.push(Candidate {
+                    profile: None,
                     samples: None,
                     record_id: count,
                     name: file.name,
@@ -631,7 +660,7 @@ pub fn layouts(src: &dyn Source) -> Result<Vec<Layout>> {
                 let Ok(layout) = card.search(Some(&live)) else {
                     continue;
                 };
-                if !layout.candidates.is_empty() {
+                if !layout.candidates.is_empty() || !layout.excluded.is_empty() {
                     older.push(layout)
                 }
                 if older.len() >= 8 {
