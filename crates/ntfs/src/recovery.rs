@@ -4,6 +4,7 @@ use serde::Serialize;
 pub mod card;
 mod carve;
 mod folders;
+pub mod validate;
 pub use folders::{deleted_in, folders, Folder};
 #[derive(Serialize)]
 pub struct Candidate {
@@ -407,6 +408,56 @@ pub struct Partition<'a>(Volume<'a>);
 impl<'a> Partition<'a> {
     pub fn open(src: &'a dyn Source, start: u64, len: u64) -> Result<Self> {
         Ok(Self(Volume::boot(src, start, len)?))
+    }
+    /// Re-check the current volume bitmap immediately before a live batch.
+    /// Re-resolve resident records too, since their payload is cached in RAM.
+    pub fn verify_selected(&self, layout: &Layout, indices: &[usize]) -> Result<()> {
+        let v = self.0;
+        if v.start.to_string() != layout.volume_offset {
+            return Err(Bad);
+        }
+        let active = records(v)?;
+        let used = Occupied::new(v, &active)?;
+        for &index in indices {
+            let file = layout.candidates.get(index).ok_or(Bad)?;
+            let historical = matches!(file.origin, "prior_layout" | "anonymous_content");
+            if !historical {
+                let rec = active.get(&file.record_id).ok_or(Bad)?;
+                if !rec.deleted || rec.dir || rec.reparse {
+                    return Err(Bad);
+                }
+                let streams = parts(&active, file.record_id, rec)?;
+                let mut budget = MAX_HASH;
+                let (content, len, hash) = candidate(v, streams, &used, &mut budget)?;
+                if hash != file.sha256 || len.to_string() != file.length {
+                    return Err(Bad);
+                }
+                match (&content, &file.data) {
+                    (Content::Local(one), Content::Local(two)) if one == two => {}
+                    (Content::Ranges(one), Content::Ranges(two))
+                        if one.len() == two.len()
+                            && one
+                                .iter()
+                                .zip(two)
+                                .all(|(a, b)| a.off == b.off && a.len == b.len) => {}
+                    _ => return Err(Bad),
+                }
+                if file.origin == "deleted_record"
+                    && path(&active, file.record_id).ok() != file.path
+                {
+                    return Err(Bad);
+                }
+            }
+            if let Content::Ranges(runs) = &file.data {
+                for r in runs {
+                    let off = r.off.checked_sub(v.start).ok_or(Bad)?;
+                    if !used.free(&Run { off, len: r.len }) {
+                        return Err(Bad);
+                    }
+                }
+            }
+        }
+        Ok(())
     }
     pub fn folders(&self) -> Result<Vec<Folder>> {
         folders::available(&records(self.0)?)

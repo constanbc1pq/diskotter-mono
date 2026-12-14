@@ -151,19 +151,26 @@ fn close_job(id: String, jobs: State<'_, Jobs>) -> Result<(), &'static str> {
     jobs.close(&id)
 }
 #[tauri::command]
-fn preview(
+async fn preview(
     id: String,
     layout: usize,
     item: usize,
     jobs: State<'_, Jobs>,
-) -> Result<Vec<u8>, &'static str> {
+) -> Result<serde_json::Value, &'static str> {
     let j = jobs.find(&id)?;
-    let data = j.results()?;
-    let file = data
-        .get(layout)
-        .and_then(|v| v.candidates.get(item))
-        .ok_or("invalid_selection")?;
-    file.preview(&*j).map_err(|_| "read_error")
+    tauri::async_runtime::spawn_blocking(move || {
+        let data = j.results()?;
+        let file = data
+            .get(layout)
+            .and_then(|v| v.candidates.get(item))
+            .ok_or("invalid_selection")?;
+        let bytes = file.preview(&*j).map_err(|_| "read_error")?;
+        let evidence = file.validate(&*j);
+        j.check()?;
+        Ok(serde_json::json!({"bytes":bytes,"evidence":evidence}))
+    })
+    .await
+    .map_err(|_| "worker_failed")?
 }
 #[tauri::command]
 async fn save_candidates(

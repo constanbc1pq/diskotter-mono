@@ -236,7 +236,7 @@ function changeLayout(){
  picked.clear()
  el('filter').value=''
  el('preview').hidden=true
- el('resultMsg').textContent=search.export_enabled?'Save to a separate physical disk. Choose up to 1,000 at a time.':'This build supports preview. Separate-disk export requires Windows.'
+ el('resultMsg').textContent=search.export_enabled?'Choose up to 1,000 items. Save to another disk. Retry with the same selection and destination to verify and skip completed files.':'This build supports preview. Separate-disk export requires Windows.'
  const layout=search.layouts[layoutIndex()]
  el('status').textContent=layout.candidates.length+' candidates'
  const where=mode==='folder'?scopeDescription()+'\n':''
@@ -296,13 +296,16 @@ async function preview(item){
  if(!current||busy)return
  const g=++previewGeneration
  const f=files()[item]
- const data=await invoke('preview',{id:current.id,layout:layoutIndex(),item}).catch(()=>null)
+ const reply=await invoke('preview',{id:current.id,layout:layoutIndex(),item}).catch(()=>null)
  if(g!==previewGeneration)return
  el('preview').hidden=false
+ const data=reply?.bytes
  if(!data){el('preview').textContent='Preview unavailable';return}
  const text=new TextDecoder().decode(Uint8Array.from(data)).replace(/[\x00-\x08\x0b-\x1f\x7f]/g,'·')
  const hex=data.slice(0,32).map(b=>b.toString(16).padStart(2,'0')).join(' ')
- el('preview').textContent=f.origin.replaceAll('_',' ')+' · record '+f.record_id+'\nSHA-256 '+f.sha256+'\n\nFirst '+data.length+' bytes\n'+text+'\n\nHex header\n'+hex
+ const evidence=reply.evidence
+ const detail=[evidence.format,evidence.result.replaceAll('_',' '),evidence.dimensions?.join(' × '),evidence.thumbnail?'Embedded image present':'',...evidence.tracks.map(t=>t.codec+' '+(Number(t.duration_ms)/1000).toFixed(2)+' s')].filter(Boolean).join(' · ')
+ el('preview').textContent=detail+'\n'+f.origin.replaceAll('_',' ')+' · record '+f.record_id+'\nSHA-256 '+f.sha256+'\n\nFirst '+data.length+' bytes\n'+text+'\n\nHex header\n'+hex
 }
 el('folder').onchange=refresh
 el('filter').oninput=refresh
@@ -319,9 +322,9 @@ el('save').onclick=async()=>{
  el('resultMsg').textContent='Choose another physical disk. Each copy will be read back and checked.'
  try{
    const count=await invoke('save_candidates',{id,layout:layoutIndex(),items:[...picked]})
-   if(current?.id===id)el('resultMsg').textContent=count?count+' copies saved and read back.':'Save cancelled.'
+   if(current?.id===id)el('resultMsg').textContent=count?count+' copies verified on the destination.':'Save cancelled.'
  }catch(e){
-   const errors={same_disk:'Select a different physical drive.',unknown_disk:'Cannot verify the physical drive. Choose a direct local disk.',no_space:'Insufficient free space.',verify_failed:'Verification failed. The incomplete copy was discarded.'}
+   const errors={source_changed:'The source allocation or file contents changed. Scan again.',already_exists:'A file in this batch has changed. Nothing was overwritten. Choose a fresh destination.',same_disk:'Select a different physical drive.',unknown_disk:'Cannot verify the physical drive. Choose a direct local disk.',no_space:'Insufficient free space.',verify_failed:'Verification failed. The incomplete copy was discarded.'}
    if(current?.id===id)el('resultMsg').textContent=errors[e]||accessErrors[e]||'Save stopped. Completed files are still on the destination.'
  }finally{
    controls(false)

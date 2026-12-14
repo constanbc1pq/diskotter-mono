@@ -9,6 +9,14 @@ type Result<T> = std::result::Result<T, &'static str>;
 
 #[cfg(windows)]
 pub(crate) fn disk(path: &Path) -> Result<u32> {
+    // The test runner uses a virtual file-backed source and a separate
+    // virtual system disk. The release build always rejects virtual media.
+    #[cfg(test)]
+    if std::env::var("RUNNER_ENVIRONMENT").as_deref() == Ok("github-hosted")
+        && std::env::var_os("DISKOTTER_CI_SCRATCH").is_some()
+    {
+        return diskotter_winread::disk_number(path).map_err(|_| "unknown_disk");
+    }
     diskotter_winread::check_destination(path).map_err(|_| "unknown_disk")
 }
 #[cfg(not(windows))]
@@ -58,6 +66,22 @@ fn tree_folder(root: &Path, path: Option<&str>, disk_id: u32) -> Result<std::pat
     }
     Ok(out)
 }
+fn verify_bytes(job: &Job, source: &mut impl Read, expected: &str) -> Result<()> {
+    let mut hash = Sha256::new();
+    let mut buf = vec![0u8; 1 << 20];
+    loop {
+        job.check()?;
+        let n = source.read(&mut buf).map_err(|_| "verify_failed")?;
+        if n == 0 {
+            break;
+        }
+        hash.update(&buf[..n])
+    }
+    if format!("{:x}", hash.finalize()) != expected {
+        return Err("verify_failed");
+    }
+    Ok(())
+}
 pub fn save(job: &Job, layout: usize, mut items: Vec<usize>, dir: &Path) -> Result<usize> {
     let layouts = job.results()?;
     let entries = &layouts.get(layout).ok_or("invalid_selection")?.candidates;
@@ -69,49 +93,58 @@ pub fn save(job: &Job, layout: usize, mut items: Vec<usize>, dir: &Path) -> Resu
     }
     items.sort_unstable();
     items.dedup();
-    let mut required = 1u64 << 20;
-    for &i in &items {
-        let f = entries.get(i).ok_or("invalid_selection")?;
-        required = required
-            .checked_add(f.length.parse().map_err(|_| "invalid_size")?)
-            .ok_or("invalid_size")?;
-    }
-    if fs2::available_space(&target).map_err(|_| "space_unknown")? < required {
-        return Err("no_space");
-    }
-    job.check()?;
-    let folder = target.join(format!("DiskOtter-{}", uuid::Uuid::new_v4()));
+    let key = job.batch_key(&layouts[layout], &items)?;
+    let folder = target.join(format!("DiskOtter-{key}"));
     job.confirm_source()?;
     if disk(&target)? != destination {
         return Err("unknown_disk");
     }
-    std::fs::create_dir(&folder).map_err(|_| "cannot_create")?;
+    match std::fs::create_dir(&folder) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+        _ => return Err("cannot_create"),
+    }
+    if !folder.is_dir() || disk(&folder)? != destination {
+        return Err("unknown_disk");
+    }
+    let mut required = 1u64 << 20;
+    let mut pending = vec![];
     for &i in &items {
+        job.check()?;
+        let f = entries.get(i).ok_or("invalid_selection")?;
+        let size = f.length.parse::<u64>().map_err(|_| "invalid_size")?;
+        let dir = tree_folder(&folder, f.path.as_deref(), destination)?;
+        let file = dir.join(safe_leaf(i, &f.name));
+        if file.try_exists().map_err(|_| "invalid_folder")? {
+            if disk(&file)? != destination || !file.is_file() {
+                return Err("unknown_disk");
+            }
+            let mut existing = std::fs::File::open(&file).map_err(|_| "already_exists")?;
+            if existing.metadata().map_err(|_| "invalid_size")?.len() != size {
+                return Err("already_exists");
+            }
+            verify_bytes(job, &mut existing, &f.sha256).map_err(|_| "already_exists")?;
+            continue;
+        }
+        required = required.checked_add(size).ok_or("invalid_size")?;
+        pending.push((i, dir));
+    }
+    if fs2::available_space(&target).map_err(|_| "space_unknown")? < required {
+        return Err("no_space");
+    }
+    for (i, folder) in pending {
         job.check()?;
         let entry = &entries[i];
         if disk(&folder)? != destination {
             return Err("unknown_disk");
         }
-        let folder = tree_folder(&folder, entry.path.as_deref(), destination)?;
         let mut part = tempfile::NamedTempFile::new_in(&folder).map_err(|_| "cannot_create")?;
         entry
             .stream(job, |b| job.check().is_ok() && part.write_all(b).is_ok())
             .map_err(|_| "stream_failed")?;
         part.as_file_mut().sync_all().map_err(|_| "write_failed")?;
         part.rewind().map_err(|_| "verify_failed")?;
-        let mut hash = Sha256::new();
-        let mut buf = vec![0u8; 1 << 20];
-        loop {
-            job.check()?;
-            let n = part.read(&mut buf).map_err(|_| "verify_failed")?;
-            if n == 0 {
-                break;
-            }
-            hash.update(&buf[..n]);
-        }
-        if format!("{:x}", hash.finalize()) != entry.sha256 {
-            return Err("verify_failed");
-        }
+        verify_bytes(job, &mut part, &entry.sha256)?;
         job.check()?;
         if disk(&folder)? != destination {
             return Err("unknown_disk");

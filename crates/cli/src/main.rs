@@ -30,6 +30,7 @@ fn main() {
             && (action == "inspect"
                 || action == "packets"
                 || action == "verify-media"
+                || action == "check-file"
                 || action == "survey"
                 || action == "card-files"
                 || action == "video-fragments"
@@ -39,13 +40,18 @@ fn main() {
                 || action == "ntfs-deleted"
                 || action == "ntfs-formatted")
     }) else {
-        eprintln!("usage: diskotter <inspect|packets|verify-media|survey|card-files|video-fragments|ntfs-index|ntfs-folders|ntfs-folder|ntfs-formatted|ntfs-deleted> <regular file> [gap-map.json]");
+        eprintln!("usage: diskotter <inspect|packets|verify-media|check-file|survey|card-files|video-fragments|ntfs-index|ntfs-folders|ntfs-folder|ntfs-formatted|ntfs-deleted> <regular file> [gap-map.json]");
         exit(2);
     };
     let image = Image::open(path).unwrap_or_else(|_| {
         eprintln!("cannot open regular input");
         exit(1)
     });
+    if action == "check-file" {
+        let evidence = diskotter_ntfs::recovery::validate::inspect_file(&image);
+        println!("{}", serde_json::to_string(&evidence).unwrap());
+        return;
+    }
     if action == "verify-media" {
         let a = diskotter_inspect::inspect(image.len(), |o, n| image.read(o, n).ok());
         let report = diskotter_inspect::decode::verify(

@@ -26,6 +26,9 @@ try {
     $part = $disk | New-Partition -UseMaximumSize -AssignDriveLetter
     if (!$part.DriveLetter -or $part.DiskNumber -ne $disk.Number) { throw 'Wrong partition' }
     $part | Format-Volume -FileSystem NTFS -NewFileSystemLabel 'OtterFixture' -Confirm:$false | Out-Null
+    foreach ($name in @('FOLDER.img','PRIVATE_MARKER_NTFS.img')) {
+        Copy-Item -LiteralPath (Join-Path 'qa/generated' $name) -Destination "$($part.DriveLetter):\$name"
+    }
     $target = "$($part.DriveLetter):\Photos"
     New-Item -ItemType Directory -Path "$target\Trips" -Force | Out-Null
     [IO.File]::WriteAllText("$target\one.txt",'first')
@@ -41,6 +44,9 @@ try {
     $env:DISKOTTER_CI_SCRATCH = $file
     cargo test --locked -p diskotter-winread --lib scratch_vhd -- --ignored --nocapture
     if ($LASTEXITCODE -ne 0) { throw 'Read-only VHD recovery failed' }
+    $env:DISKOTTER_CI_READONLY = "$($volume.DriveLetter):\"
+    cargo test --locked --manifest-path apps/desktop/Cargo.toml -- vhd_export --ignored --nocapture
+    if ($LASTEXITCODE -ne 0) { throw 'Separate-volume save and retry failed' }
 } finally {
     if ((Get-DiskImage -ImagePath $file -ErrorAction SilentlyContinue).Attached) { Dismount-DiskImage -ImagePath $file | Out-Null }
     Remove-Item -LiteralPath $root -Recurse -Force

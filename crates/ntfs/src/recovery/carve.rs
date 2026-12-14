@@ -2,7 +2,7 @@
 //! original-name attribution is made, even beside an older file table.
 use super::*;
 
-fn jpeg_end(data: &[u8]) -> Option<usize> {
+pub(super) fn jpeg_end(data: &[u8]) -> Option<usize> {
     if !data.starts_with(&[255, 216, 255]) {
         return None;
     }

@@ -216,6 +216,27 @@ impl Job {
         }
         self.check()
     }
+    pub(crate) fn batch_key(&self, layout: &Layout, items: &[usize]) -> Result<String> {
+        use sha2::{Digest, Sha256};
+        let mut hash = Sha256::new();
+        hash.update(b"DiskOtter/verified-output/v1");
+        hash.update(self.len().to_le_bytes());
+        #[cfg(windows)]
+        if let Some(b) = &self.binding {
+            let p = b
+                .disk
+                .partitions
+                .iter()
+                .find(|p| p.start.to_string() == layout.volume_offset)
+                .ok_or("device_changed")?;
+            recovery::Partition::open(self, p.start, p.bytes)
+                .and_then(|v| v.verify_selected(layout, items))
+                .map_err(|_| "source_changed")?;
+            hash.update(b.disk.fingerprint());
+        }
+        hash.update(serde_json::to_vec(&(layout, items)).map_err(|_| "report_failed")?);
+        Ok(format!("{:x}", hash.finalize())[..24].to_owned())
+    }
     pub(crate) fn source_disk(&self) -> Result<u32> {
         #[cfg(windows)]
         if let Some(b) = &self.binding {
@@ -481,5 +502,61 @@ mod tests {
         jobs.close(&c.id).unwrap();
         drop((f, active, task));
         std::fs::remove_file(p).unwrap();
+    }
+}
+
+#[cfg(all(windows, test))]
+#[test]
+#[ignore = "requires the disposable Windows CI disk"]
+fn vhd_export() {
+    use crate::export::save;
+    use sha2::{Digest, Sha256};
+    let input = std::path::PathBuf::from(std::env::var_os("DISKOTTER_CI_READONLY").unwrap());
+    let jobs = Jobs::default();
+    for (mode, recursive) in [
+        (Mode::Deleted, false),
+        (Mode::Formatted, false),
+        (Mode::Folder, false),
+        (Mode::Folder, true),
+    ] {
+        let output = tempfile::tempdir().unwrap();
+        let path = input.join(if mode == Mode::Folder {
+            "FOLDER.img"
+        } else {
+            "PRIVATE_MARKER_NTFS.img"
+        });
+        let before = Sha256::digest(std::fs::read(&path).unwrap());
+        let t = jobs.open(mode, &path).unwrap();
+        let job = jobs.find(&t.id).unwrap();
+        let scope = if mode == Mode::Folder {
+            let folders = job.list_folders().unwrap();
+            Some(Selection {
+                index: folders.iter().position(|f| f == "Photos").unwrap(),
+                recursive,
+            })
+        } else {
+            None
+        };
+        job.run(scope).unwrap();
+        let results = job.results().unwrap();
+        let n = results[0].candidates.len();
+        assert_eq!(
+            n,
+            if mode != Mode::Folder {
+                1
+            } else if recursive {
+                4
+            } else {
+                2
+            }
+        );
+        let selection: Vec<_> = (0..n).collect();
+        assert_eq!(save(&job, 0, selection.clone(), &input), Err("same_disk"));
+        assert_eq!(save(&job, 0, selection.clone(), output.path()), Ok(n));
+        assert_eq!(save(&job, 0, selection.clone(), output.path()), Ok(n));
+        assert_eq!(output.path().read_dir().unwrap().count(), 1);
+        jobs.close(&t.id).unwrap();
+        assert_eq!(save(&job, 0, selection, output.path()), Err("cancelled"));
+        assert_eq!(before, Sha256::digest(std::fs::read(&path).unwrap()));
     }
 }
