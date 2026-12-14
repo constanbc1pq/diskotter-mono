@@ -1,0 +1,4 @@
+Chrome 159.0.8154.58 time includes worker construction
+{"gib":1,"durations":[79,30,13,14,31,54,86,42,46,59],"readMax":1843,"cancelMs":11}
+{"gib":4,"durations":[22,30,14,15,44,30,14,14,15,32],"readMax":1843,"cancelMs":2}
+{"gib":8,"durations":[27,16,15,15,14,16,15,15,15,16],"readMax":1843,"cancelMs":2}
