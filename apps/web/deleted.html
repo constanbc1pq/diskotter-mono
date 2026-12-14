@@ -1,0 +1,14 @@
+[[How to recover deleted files from an NTFS folder on Windows|Windows 如何按文件夹恢复 NTFS 误删文件]]
+[[Choose a folder, include subfolders or scan a whole NTFS partition. Check directory identity and save verified copies to another disk.|从指定目录、全部子目录或整个 NTFS 分区查找误删文件，核对目录身份并另盘保存。]]
+[[Check a video|检测视频]]
+<article><div class="label">[[Windows x64 · NTFS deletion|Windows x64 · NTFS 误删]]</div>
+<h1>[[Recover deleted files from one folder|从指定文件夹恢复误删文件]]</h1>
+<p>[[First check the Recycle Bin and any backups. If the files are missing, stop using the source drive. Keep downloads and recovered copies on a different physical disk.|先查回收站和备份。如果仍找不到，请停止使用源盘，下载程序与恢复文件都放在另一块物理盘上。]]</p>
+<h2>[[When the folder still exists|原文件夹还在]]</h2>
+<p>[[Open DiskOtter for Windows. In Scan a folder, choose Windows folder and select a directory on a healthy non-system NTFS disk. Check the disk number and drive letter before approving read access. An IMG, DD or RAW image also works.|在 Windows 客户端打开 Scan a folder，点 Choose Windows folder，在健康的非系统 NTFS 盘选择目录。授权只读访问前核对盘号和盘符，也可以打开 IMG、DD 或 RAW 镜像。]]</p>
+<p>[[Leave Include subfolders checked to search the directory tree. Turn it off to search just the selected level. DiskOtter reads the file table for the volume, then checks file data inside your selection. Changing depth clears the selection and preview.|默认勾选 Include subfolders，会扫描目录树。取消勾选后仅扫描当前层。程序会读取卷的文件表，再检查选定范围内的文件内容。切换范围会清空旧的勾选和预览。]]</p>
+<h2>[[When the old folder is gone|原文件夹已消失]]</h2>
+<p>[[Choose Deleted files and refresh the list of disks. Select the correct disk or partition. Search by filename and check No verified path. A folder recreated with the same name may have a different record number.|在 Deleted files 中刷新磁盘列表，选中对应的物理盘或分区。按文件名搜索，并查看 No verified path。即使新建了同名目录，它的记录编号也可能已改变。]]</p>
+<h2>[[What was tested|测试范围]]</h2>
+<p>[[A temporary Windows NTFS virtual disk contained one deleted file under Photos, another under Photos/Trips and one outside Photos. Direct search found one, recursive search found two. The outside file appeared only in the volume search. No physical drive model has passed acceptance. Overwritten data may be unrecoverable.|临时 Windows NTFS 虚拟盘中，Photos、Photos/Trips 和目录外各删除了一个文件。仅当前层找回一个，递归找回两个，目录外的文件只在全卷搜索中出现。尚无实体验收通过的盘型，被覆盖的内容可能无法恢复。]]</p>
+<a class="primary guide" href="../windows-recovery/index.html">[[Windows preview instructions|Windows 预览版使用说明]] →</a></article>

@@ -1,7 +1,7 @@
 const el = id=>document.getElementById(id)
 const zh=document.documentElement.lang.startsWith('zh')
 const t=(a,b)=>zh?b:a
-let active, pending, timer, result
+let initialLimits, active, pending, timer, result, selected, mediaURL, remuxJob
 const mark={
   index_checked:t('The sample offsets fit inside the video data. Try playing a copy in another player. A decode check is still needed.','索引中的位置都落在媒体数据内。请用其他播放器试播副本，还需要解码验证。'),
   no_index:t('No movie index was found. Keep the original card and look for a second copy. This result alone cannot determine damage.','没有找到 moov 索引。请保留原卡并寻找其他副本，仅凭这点无法判断文件是否损坏。'),
@@ -26,6 +26,18 @@ function size(n){
   return n<1024?n+' B':n<1048576?(n/1024).toFixed(1)+' KiB':(n/1048576).toFixed(1)+' MiB'
 }
 function clear(message=''){
+  if(!initialLimits)initialLimits=el('limits').textContent
+  el('limits').textContent=initialLimits
+  selected=null
+  remuxJob?.stop()
+  el('video').onerror=null
+  el('video').pause()
+  el('video').removeAttribute('src')
+  el('video').load()
+  if(mediaURL)URL.revokeObjectURL(mediaURL)
+  mediaURL=null
+  el('playback').hidden=el('player').hidden=true
+  el('media-state').textContent=''
   clearTimeout(timer)
   active?.terminate()
   if(pending)URL.revokeObjectURL(pending)
@@ -38,9 +50,23 @@ function clear(message=''){
   el('tracks').replaceChildren()
   el('area').classList.remove('reading')
 }
-function show(report){
+function show(report,file){
   clear()
   result=report
+  selected=file
+  el('playback').hidden=report.checks.structure!=='structure_readable'
+  el('limits').hidden=el('remux').hidden=file.size>33554432||report.container!=='MP4 / ISO BMFF'
+  if(!el('remux').hidden){
+    el('remux').hidden=true
+    file.slice(0,48).arrayBuffer().then(b=>{
+      if(file!==selected)return
+      const view=new DataView(b)
+      const n=view.getUint32(0)
+      const front=n+8<=view.byteLength&&view.getUint32(n+4)===0x6d6f6f76
+      if(!front)el('remux').hidden=false
+      else el('limits').textContent=t('The index is already at the front.','索引已经位于文件开头。')
+    }).catch(()=>{})
+  }
   el('result').hidden=el('reset').hidden=false
   el('choose').textContent=t('Change file','更换文件')
   const state=report.checks.structure
@@ -78,7 +104,7 @@ function inspect(file){
     w.onmessage=({data})=>{
       if(w!==active)return
       if(data.progress)el('status').textContent=t('Checking index · ','正在检查索引 · ')+size(data.progress)
-      else if(data.report)show(data.report)
+      else if(data.report)show(data.report,file)
       else fail()
     }
     w.onerror=()=>{if(w===active)fail()}
@@ -102,3 +128,51 @@ el('save').onclick=()=>{
 for(const event of ['dragover','drop'])window.addEventListener(event,e=>e.preventDefault())
 el('area').ondrop=e=>inspect(e.dataTransfer.files[0])
 window.addEventListener('pagehide',()=>clear())
+
+el('preview').onclick=()=>{
+  if(!selected)return
+  const v=el('video')
+  el('player').hidden=false
+  v.onerror=()=>{el('media-state').textContent=t('The browser could not decode this preview. Try a desktop player.','浏览器无法解码预览，请用桌面播放器复核。')}
+  if(!mediaURL){
+    mediaURL=URL.createObjectURL(new Blob([selected],{type:'video/mp4'}))
+    v.src=mediaURL
+  }
+  el('media-state').textContent=t('Check several positions. A preview cannot verify the whole file.','请检查多个时间点，试播无法证明整段内容完好。')
+  v.play().catch(()=>{})
+}
+document.querySelectorAll('[data-position]').forEach(button=>button.onclick=()=>{
+  const v=el('video')
+  if(Number.isFinite(v.duration))v.currentTime=v.duration*Number(button.dataset.position)
+})
+el('remux').onclick=()=>{
+  if(!selected||remuxJob||selected.size>33554432)return
+  const src=selected
+  const url=URL.createObjectURL(new Blob([workerSource],{type:'text/javascript'}))
+  const fail=()=>{el('media-state').textContent=t('Cannot safely move this index. The original copy is unchanged.','该文件不满足索引前移条件，原文件保持不变。')}
+  let worker
+  try{worker=new Worker(url)}catch{URL.revokeObjectURL(url);fail();return}
+  el('remux').disabled=true
+  const stop=()=>{
+    clearTimeout(timeout)
+    worker.terminate()
+    URL.revokeObjectURL(url)
+    remuxJob=null
+    el('remux').disabled=false
+  }
+  const timeout=setTimeout(()=>{stop();fail()},15000)
+  remuxJob={stop}
+  worker.onmessage=({data})=>{
+    stop()
+    if(selected!==src)return
+    if(!data.copy){fail();return}
+    const link=document.createElement('a')
+    link.href=URL.createObjectURL(new Blob([data.copy],{type:'video/mp4'}))
+    link.download='DiskOtter-fast-start.mp4'
+    link.click()
+    setTimeout(()=>URL.revokeObjectURL(link.href),10000)
+    el('media-state').textContent=t('Sample bytes checked. Your browser handles saving the copy.','样本字节核对通过，请在浏览器中确认副本已保存。')
+  }
+  worker.onerror=()=>{stop();fail()}
+  worker.postMessage({action:'remux',src})
+}

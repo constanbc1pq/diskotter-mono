@@ -4,6 +4,12 @@ self.onmessage = async ({data: file}) => {
     const wasm = Uint8Array.from(atob(WASM_BYTES), c => c.charCodeAt(0))
     await wasm_bindgen({module_or_path: wasm})
     const reader = new FileReaderSync()
+    if(file.action==='remux'){
+      if(file.src.size>33554432)throw Error('budget')
+      const data=wasm_bindgen.fast_start(new Uint8Array(reader.readAsArrayBuffer(file.src)))
+      self.postMessage({copy:data},[data.buffer])
+      return
+    }
     let total=0, last=0
     const report=wasm_bindgen.inspect_file(String(file.size), (position,n)=>{
       const off=Number(position)

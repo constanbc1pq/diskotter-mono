@@ -23,3 +23,8 @@ pub fn inspect_file(length: &str, read: &Function) -> Result<String, JsValue> {
     });
     serde_json::to_string(&result.report).map_err(|_| JsValue::from_str("report failed"))
 }
+
+#[wasm_bindgen]
+pub fn fast_start(data: &[u8]) -> Result<Vec<u8>, JsValue> {
+    diskotter_inspect::remux::fast_start(data).ok_or_else(|| JsValue::from_str("ineligible"))
+}

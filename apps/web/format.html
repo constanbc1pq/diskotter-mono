@@ -1,0 +1,13 @@
+[[Recover files after an NTFS quick format on Windows|NTFS 快速格式化后如何恢复文件]]
+[[Look for old NTFS file tables, compare surviving layouts and check anonymous JPEG or MP4 files without writing to the source.|查找残留的 NTFS 文件表，对比历史布局，检查没有原始路径的 JPEG 和 MP4 候选。]]
+[[Check a video|检测视频]]
+<article><div class="label">[[Windows x64 · Quick format|Windows x64 · 快速格式化]]</div>
+<h1>[[After an NTFS quick format|NTFS 快速格式化之后]]</h1>
+<p>[[Stop copying files to the drive. Keep the original unchanged and, if it is stable, work from a sector image on another disk. A new empty directory does not tell you how much old data survived.|停止向源盘复制文件。保持原盘不变，设备稳定时优先使用保存在另一块盘上的扇区镜像。新目录为空，无法说明旧数据还剩多少。]]</p>
+<h2>[[Compare historical file tables|对比历史文件表]]</h2>
+<p>[[In Quick format, open a disk image or refresh disks in the Windows app. Select the correct non-system NTFS partition. The preview checks the first 512 MiB for surviving tables and separates up to three historical layouts. Compare names, file sizes and previews in each record set.|在 Windows 桌面版的 Quick format 中打开镜像，或刷新磁盘列表并选择非系统 NTFS 分区。预览版在分区前 512 MiB 查找残留文件表，最多列出三套历史布局。分别核对文件名、大小和预览。]]</p>
+<h2>[[If the directory is missing|目录记录已丢失]]</h2>
+<p>[[Check Anonymous for contiguous JPEG and MP4 candidates in unallocated space. These results have generated names. Save to a different physical disk and verify the content. A successful copy cannot confirm that the entire original survived.|查看 Anonymous 分组中的连续 JPEG 和 MP4 候选。它们来自未分配空间，名称由程序生成。另盘保存并检查内容，复制成功无法证明原文件完整。]]</p>
+<h2>[[Known failure cases|已知失败情况]]</h2>
+<p>[[In a generated test image, hashes matched for five JPEG and five MP4 files. One allocated decoy was withheld. Fragmentation, overwritten tables, erased blocks and a missing readable NTFS boot record can prevent recovery. Real hardware results remain unverified.|在生成的测试镜像中，5 个 JPEG 和 5 个 MP4 的哈希一致，另一个已分配的干扰文件被拦截。文件碎片化、文件表被覆盖、数据块已擦除或 NTFS 引导记录无法读取都可能导致失败。实盘效果待验证。]]</p>
+<a class="primary guide" href="../windows-recovery/index.html">[[Windows preview instructions|Windows 预览版使用说明]] →</a></article>

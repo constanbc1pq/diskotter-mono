@@ -140,3 +140,4 @@ pub use mp4::{inspect, Analysis};
 #[cfg(not(target_arch = "wasm32"))]
 pub mod decode;
 pub mod fragments;
+pub mod remux;
