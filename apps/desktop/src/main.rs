@@ -1,6 +1,8 @@
 #![forbid(unsafe_code)]
 mod export;
 mod jobs;
+#[cfg(windows)]
+mod live;
 use jobs::{Jobs, Mode, Outcome, Selection, Ticket};
 use tauri::State;
 fn smoke() -> bool {
@@ -17,6 +19,45 @@ fn smoke_done(app: tauri::AppHandle) {
     if smoke() {
         println!("DISKOTTER_UI_READY");
         app.exit(0)
+    }
+}
+
+#[tauri::command]
+fn local_folder_enabled() -> bool {
+    #[cfg(windows)]
+    {
+        live::enabled() && !smoke()
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+#[tauri::command]
+async fn choose_local_folder(jobs: State<'_, Jobs>) -> Result<Option<Ticket>, &'static str> {
+    #[cfg(windows)]
+    {
+        if !local_folder_enabled() {
+            return Err("volume_unavailable");
+        }
+        let Some(path) = rfd::AsyncFileDialog::new()
+            .set_title("Choose a folder on the authorized NTFS test disk")
+            .pick_folder()
+            .await
+        else {
+            return Ok(None);
+        };
+        let shared = jobs.inner().clone();
+        tauri::async_runtime::spawn_blocking(move || shared.open_local(path.path().to_owned()))
+            .await
+            .map_err(|_| "worker_failed")?
+            .map(Some)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = jobs;
+        Err("windows_only")
     }
 }
 
@@ -122,12 +163,21 @@ async fn save_candidates(
         .map_err(|_| "worker_failed")?
 }
 fn main() {
+    #[cfg(windows)]
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == live::FLAG)
+    {
+        std::process::exit(if live::serve().is_ok() { 0 } else { 1 })
+    }
     tauri::Builder::default()
         .manage(Jobs::default())
         .invoke_handler(tauri::generate_handler![
             workspace_ready,
             smoke_done,
             choose,
+            local_folder_enabled,
+            choose_local_folder,
             start,
             list_folders,
             change_folder,

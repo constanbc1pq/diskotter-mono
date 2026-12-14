@@ -19,7 +19,7 @@ Use stable Rust, Python 3 and a desktop with Tauri 2 platform dependencies. The 
 cargo run --locked --manifest-path apps/desktop/Cargo.toml
 ```
 
-Choose a regular IMG, DD or RAW image with a sector-aligned length. No OS device picker or raw drive access. Use complete images only. A raw image cannot reliably distinguish unmarked acquisition gaps from valid zeros. The dedicated CLI deleted-file command accepts a JSON array of known [offset, length] byte gaps as an optional second input.
+Choose a regular IMG, DD or RAW image with a sector-aligned length. Normal builds use the image picker by default. Native folder access is limited to the Windows test setup below. Use complete images only. A raw image cannot reliably distinguish unmarked acquisition gaps from valid zeros. The dedicated CLI deleted-file command accepts a JSON array of known [offset, length] byte gaps as an optional second input.
 
 ```sh
 cargo build --locked -p diskotter
@@ -37,6 +37,12 @@ Use **Scan a folder**, open a complete image, and select an existing folder. The
 Index and candidate manifests are private local output. They include paths and hashes. Keep them out of public logs and source control. Current NTFS limits include a self-contained MFT mapping up to 64 MiB, ordinary default streams, up to 8 GiB of content hashing per search and the first supported partition. The tool may decline entire unsupported layouts. Allocation checks cannot prove the content has never changed.
 
 Windows copy-out is experimental. Select a folder on a separate physical disk from the image and the original medium. The build checks local disk identity for the image and selected directory, checks space, creates a fresh batch folder, uses flat prefixed names and compares the written bytes against the candidate hash before committing each copy. Previously committed copies survive cancellation. The check cannot identify the original physical device from an image alone. Real disk identity and copy-out validation are pending. Export is disabled on other platforms.
+
+## Windows folder pilot
+
+Only for authorized, disposable test media. The native option is hidden unless DISKOTTER_TEST_VOLUME_ID contains a single allowed test volume GUID (UUID only). No real device is used by the smoke test. In **Scan a folder** use **Choose Windows folder**, pick a directory on that non-system NTFS test volume, verify the displayed location and select the recursion setting. Other directories are never offered in this job. The reader does not request or grant elevated rights. Missing permissions or unsupported source identity require an image instead.
+
+A separate process opens one volume by its allowlisted GUID for bounded reads with sector-aligned buffers. The desktop verifies a simple local partition, rejects boot/system disks and reparse points, and matches the selected folder against the record number, sequence and relative path. The preview retains the existing 64 MiB MFT limit. Some live NTFS layouts are outside these limits. Concurrent changes can invalidate any result. Only image fixtures have been exercised. Do not rely on this preview for physical recovery or live export.
 
 ## Build the offline checker
 

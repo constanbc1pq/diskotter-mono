@@ -10,7 +10,7 @@
 <div class="box"><div id="status" role="status">Ready</div><progress hidden id="progress" max="100"></progress>
 <div id="report"></div>
 <div id="scope-panel" hidden>
-<label for="folder-query">Folder in this image</label>
+<label id="scope-label" for="folder-query">Folder in this image</label>
 <input id="folder-query" type="search" placeholder="Find a folder by name" autocomplete="off">
 <select id="scope-folder" size="5" aria-label="Select a folder"></select>
 <label class="include"><input type="checkbox" id="recursive" checked> Include subfolders</label>
@@ -18,6 +18,7 @@
 <button class="primary" id="scan-scope" disabled>Scan selected folder</button>
 </div>
 <button id="rescope" hidden>Change folder or depth</button><button class="primary" id="choose" disabled>Choose file</button>
+<button id="choose-local" hidden>Choose Windows folder</button>
 <button id="cancel" hidden>Cancel</button></div>
 <div class="box" id="files" hidden>
 <label>Record set <select id="layout"></select></label>

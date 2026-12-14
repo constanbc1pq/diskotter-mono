@@ -12,3 +12,5 @@ section{min-width:0}#files{padding:20px}select,input[type=search]{min-width:0;bo
 #choose.secondary{color:#176854;background:transparent;font-weight:600;padding-left:0}
 #rescope{color:#fff;background:#106a57;margin:12px 12px 0 0}
 #report{overflow-wrap:anywhere}
+
+#folder-query[hidden]{display:none!important}

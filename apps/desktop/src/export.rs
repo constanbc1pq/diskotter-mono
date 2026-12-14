@@ -70,6 +70,7 @@ fn safe_leaf(index: usize, name: &str) -> String {
 pub fn save(job: &Job, layout: usize, mut items: Vec<usize>, dir: &Path) -> Result<usize> {
     let layouts = job.results()?;
     let entries = &layouts.get(layout).ok_or("invalid_selection")?.candidates;
+    job.confirm_source()?;
     let target = dir.canonicalize().map_err(|_| "invalid_folder")?;
     if !target.is_dir() || disk(&target)? == disk(&job.path)? {
         return Err("same_disk");
@@ -88,6 +89,7 @@ pub fn save(job: &Job, layout: usize, mut items: Vec<usize>, dir: &Path) -> Resu
     }
     job.check()?;
     let folder = target.join(format!("DiskOtter-{}", uuid::Uuid::new_v4()));
+    job.confirm_source()?;
     std::fs::create_dir(&folder).map_err(|_| "cannot_create")?;
     for &i in &items {
         job.check()?;

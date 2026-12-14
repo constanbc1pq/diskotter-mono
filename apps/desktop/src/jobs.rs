@@ -49,7 +49,16 @@ pub struct Selection {
     index: usize,
     recursive: bool,
 }
+#[cfg(windows)]
+#[derive(Clone)]
+struct Binding {
+    relative: String,
+    reference: u64,
+    disk: u32,
+}
 pub struct Job {
+    #[cfg(windows)]
+    binding: Option<Binding>,
     id: String,
     mode: Mode,
     image: Arc<dyn Source>,
@@ -60,8 +69,8 @@ pub struct Job {
     started: AtomicBool,
     progress: AtomicU64,
 }
-#[derive(Default)]
-pub struct Jobs(Mutex<Option<Arc<Job>>>);
+#[derive(Default, Clone)]
+pub struct Jobs(Arc<Mutex<Option<Arc<Job>>>>);
 impl Jobs {
     pub fn open(&self, mode: Mode, path: &Path) -> Result<Ticket> {
         let image = Image::open(path).map_err(|_| "regular_file_required")?;
@@ -81,6 +90,8 @@ impl Jobs {
         let job = Arc::new(Job {
             id: id.clone(),
             image: Arc::new(image),
+            #[cfg(windows)]
+            binding: None,
             choices: OnceLock::new(),
             path: path.canonicalize().map_err(|_| "read_error")?,
             results: Mutex::new(None),
@@ -96,6 +107,37 @@ impl Jobs {
             id,
             length: len.to_string(),
         })
+    }
+    #[cfg(windows)]
+    pub fn open_local(&self, path: std::path::PathBuf) -> Result<Ticket> {
+        let (letter, relative, reference) = crate::live::folder(&path)?;
+        let source = crate::live::Reader::open(letter)?;
+        let disk = source.disk;
+        crate::live::confirm(&path, reference, disk)?;
+        let ticket = Ticket {
+            id: uuid::Uuid::new_v4().to_string(),
+            length: source.len().to_string(),
+        };
+        let next = Job {
+            id: ticket.id.clone(),
+            mode: Mode::Folder,
+            image: Arc::new(source),
+            path,
+            binding: Some(Binding {
+                relative,
+                reference,
+                disk,
+            }),
+            results: Mutex::new(None),
+            choices: OnceLock::new(),
+            stopped: false.into(),
+            started: false.into(),
+            progress: 0.into(),
+        };
+        if let Some(old) = self.0.lock().map_err(|_| "busy")?.replace(Arc::new(next)) {
+            old.stopped.store(true, Ordering::Release);
+        }
+        Ok(ticket)
     }
     // Reuse the same open input, revoke the old selection and every result handle.
     pub fn change_folder(&self, id: &str) -> Result<Ticket> {
@@ -113,6 +155,8 @@ impl Jobs {
             id: ticket.id.clone(),
             mode: prev.mode,
             image: prev.image.clone(),
+            #[cfg(windows)]
+            binding: prev.binding.clone(),
             path: prev.path.clone(),
             results: Mutex::new(None),
             choices: OnceLock::from(choices),
@@ -145,6 +189,14 @@ impl Jobs {
     }
 }
 impl Job {
+    pub(crate) fn confirm_source(&self) -> Result<()> {
+        self.check()?;
+        #[cfg(windows)]
+        if let Some(binding) = &self.binding {
+            crate::live::confirm(&self.path, binding.reference, binding.disk)?;
+        }
+        self.check()
+    }
     pub fn progress(&self) -> String {
         self.progress.load(Ordering::Relaxed).to_string()
     }
@@ -170,6 +222,16 @@ impl Job {
         }
         if self.choices.get().is_none() {
             let list = recovery::folders(self).map_err(|_| "ntfs_unavailable")?;
+            #[cfg(windows)]
+            let list = if let Some(b) = &self.binding {
+                let only = list
+                    .into_iter()
+                    .find(|d| d.identifies(&b.relative, b.reference))
+                    .ok_or("directory_changed")?;
+                vec![only]
+            } else {
+                list
+            };
             self.choices.set(Arc::new(list)).map_err(|_| "busy")?;
         }
         self.check()?;
@@ -207,6 +269,7 @@ impl Job {
                     .get()
                     .and_then(|items| items.get(choice.index))
                     .ok_or("invalid_scope")?;
+                self.confirm_source()?;
                 recovery::deleted_in(self, dir, choice.recursive).map(|one| vec![one])
             } else if self.mode == Mode::Deleted {
                 recovery::deleted(self).map(|one| vec![one])
@@ -214,7 +277,7 @@ impl Job {
                 recovery::formatted(self)
             }
             .map_err(|_| "ntfs_unavailable")?;
-            self.check()?;
+            self.confirm_source()?;
             let layouts = serde_json::to_value(&found).map_err(|_| "report_failed")?;
             *self.results.lock().map_err(|_| "busy")? = Some(Arc::new(found));
             Outcome::Search {

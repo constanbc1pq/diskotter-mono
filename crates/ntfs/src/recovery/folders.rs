@@ -9,6 +9,13 @@ pub struct Folder {
     reference: u64,
 }
 
+impl Folder {
+    /// Validate the exact same NTFS record, sequence and relative path as the OS picker.
+    pub fn identifies(&self, path: &str, reference: u64) -> bool {
+        self.reference == reference && self.path == path
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct Scope<'a> {
     pub folder: &'a Folder,

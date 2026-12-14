@@ -8,10 +8,11 @@ const modes={
  deleted:['Find deleted files','Select a complete NTFS image to look for released records and recycle bin pairs. Files with unconfirmed folders appear under Orphans.'],
  formatted:['Find a previous volume','Search the first 512 MiB of the NTFS partition for surviving original file tables. Earlier layouts stay separate from the current folders.']
 }
-let mode='video',current=null,busy=false
+let mode='video',current=null,busy=false,localEnabled=false,liveFolder=false
 function controls(locked){
  busy=locked
  el('choose').disabled=locked
+ el('choose-local').disabled=locked
  el('rescope').disabled=locked
  for(const key of ['folder-query','scope-folder','recursive'])el(key).disabled=locked
  el('scan-scope').disabled=locked||el('scope-folder').value===''
@@ -21,9 +22,11 @@ function controls(locked){
 function select(key){
  discard()
  mode=key
+ el('choose-local').hidden=mode!=='folder'||!localEnabled
  document.querySelectorAll('[data-mode]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.mode===key)))
  el('heading').textContent=modes[key][0]
  el('help').textContent=modes[key][1]
+ if(key==='folder'&&localEnabled)el('help').textContent='Choose a folder on the authorized non-system NTFS test disk or open an image. Only verified matches can be previewed.'
  el('choose').textContent=key==='video'?'Choose video copy':'Open disk image'
  el('report').textContent=''
  el('status').textContent='Ready'
@@ -40,7 +43,7 @@ function render(out){
    el('report').textContent=[r.findings[0].reason,'Read '+r.coverage.bytes_read+' of '+r.coverage.length+' bytes',...r.tracks.map(t=>[t.codec,t.dimensions?.join(' × '),Number(t.duration_ms)/1000+' s'].filter(Boolean).join(' · ')),'Playback and origin remain unchecked.'].join('\n')
  }
 }
-async function run(){
+async function run(local=false){
  if(busy)return
  discard()
  controls(true)
@@ -48,7 +51,8 @@ async function run(){
  el('report').textContent=''
  el('status').textContent='Choose an input'
  try{
-   ticket=await invoke('choose',{mode})
+   ticket=local?await invoke('choose_local_folder'):await invoke('choose',{mode})
+   liveFolder=local
    if(!ticket){el('status').textContent='Ready';return}
    current=ticket
    controls(true)
@@ -71,7 +75,7 @@ async function run(){
    const out=await invoke('start',{id:ticket.id})
    if(current===ticket){render(out);return out}
  }catch(e){
-   if(!ticket||current===ticket)el('status').textContent=e==='ntfs_unavailable'?'A supported NTFS table could not be read. The image may be incomplete or outside current limits.':e==='raw_image_required'?'Select a sector-aligned IMG, DD or RAW image.':'Unable to read this input. Reopen a stable copy.'
+   if(!ticket||current===ticket)el('status').textContent=e==='volume_unavailable'||e==='directory_changed'?'Cannot verify the selected test volume, permissions or folder identity. Open an image instead.':e==='ntfs_unavailable'?'A supported NTFS table could not be read. The image may be incomplete or outside current limits.':e==='raw_image_required'?'Select a sector-aligned IMG, DD or RAW image.':'Unable to read this input. Reopen a stable copy.'
  }finally{
    clearInterval(timer)
    if(ticket&&!search&&!dirs.length)await invoke('close_job',{id:ticket.id}).catch(()=>{})
@@ -80,7 +84,8 @@ async function run(){
    controls(false)
  }
 }
-el('choose').onclick=run
+el('choose').onclick=()=>run()
+el('choose-local').onclick=()=>run(true)
 el('cancel').onclick=()=>{
  if(!current)return
  const id=current.id
@@ -93,6 +98,7 @@ el('cancel').onclick=()=>{
 async function boot(){
  select('video')
  const smoke=await invoke('workspace_ready')
+ localEnabled=await invoke('local_folder_enabled')
  controls(false)
  if(smoke){
    for(const key of Object.keys(modes)){
@@ -131,6 +137,7 @@ function discard(){
  current=null
  if(old)invoke('close_job',{id:old.id}).catch(()=>{})
  dirs=[]
+ liveFolder=false
  el('recursive').checked=true
  el('rescope').hidden=el('scope-panel').hidden=true
  el('scope-folder').replaceChildren()
@@ -274,11 +281,18 @@ function showScope(keep=''){
  el('rescope').hidden=true
  el('folder-query').value=''
  el('choose').classList.add('secondary')
+ el('rescope').textContent=liveFolder?'Change depth':'Change folder or depth'
  el('choose').textContent='Open another image'
- el('status').textContent='Choose a folder'
+ el('status').textContent=liveFolder?'Confirm the selected folder':'Choose a folder'
+ el('scope-label').textContent=liveFolder?'Selected Windows folder':'Folder in this image'
+ el('folder-query').hidden=liveFolder
+ if(liveFolder){
+   el('choose').textContent='Open disk image'
+   keep='0'
+ }
  el('report').textContent=''
  filterDirs(keep)
- el('folder-query').focus()
+ el(liveFolder?'recursive':'folder-query').focus()
 }
 async function changeScope(){
  if(busy||!current)return
