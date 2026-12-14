@@ -1,0 +1,9 @@
+[package]
+name = "diskotter"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+diskotter-source.workspace = true
+

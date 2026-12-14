@@ -1,0 +1,40 @@
+name: DiskOtter checks
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  core:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup update stable --no-self-update
+      - run: rustup target add wasm32-unknown-unknown
+      - run: cargo test --workspace --locked
+      - run: cargo build --locked --release -p diskotter-wasm --target wasm32-unknown-unknown
+      - run: python3 qa/baseline/audit.py
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup update stable --no-self-update
+      - run: cargo test --locked -p diskotter-source
+      - run: cargo build --locked -p diskotter
+      - uses: actions/cache@v4
+        with:
+          path: apps/desktop/target
+          key: desktop-${{ runner.os }}-${{ hashFiles('apps/desktop/Cargo.lock') }}-${{ github.sha }}
+          restore-keys: desktop-${{ runner.os }}-${{ hashFiles('apps/desktop/Cargo.lock') }}-
+      - run: cargo build --locked --manifest-path apps/desktop/Cargo.toml
+      - name: Verify WebView startup and renderer IPC
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath apps/desktop/target/debug/diskotter-desktop.exe -ArgumentList '--smoke-test' -RedirectStandardOutput ready.txt -PassThru
+          if (-not $p.WaitForExit(60000)) { $p.Kill(); throw 'WebView did not report readiness' }
+          if ($p.ExitCode -ne 0 -or -not (Select-String -Path ready.txt -SimpleMatch DISKOTTER_UI_READY -Quiet)) { throw 'Renderer handshake failed' }
+          Get-Content ready.txt
+

@@ -1,0 +1,37 @@
+{
+  "productName": "DiskOtter",
+  "identifier": "app.diskotter.desktop",
+  "version": "0.1.0",
+  "build": {
+    "frontendDist": "ui"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "DiskOtter · Data Recovery",
+        "width": 1080,
+        "height": 720,
+        "minWidth": 740,
+        "minHeight": 520
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; style-src 'self'; img-src 'self' data:; connect-src ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'",
+      "capabilities": [
+        {
+          "identifier": "main-only",
+          "windows": [
+            "main"
+          ],
+          "permissions": []
+        }
+      ]
+    },
+    "withGlobalTauri": true
+  },
+  "bundle": {
+    "active": false,
+    "icon": []
+  }
+}
