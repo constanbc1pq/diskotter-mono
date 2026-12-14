@@ -1,0 +1,37 @@
+DiskOtter
+Troubleshooting
+中文
+RUNS ON YOUR DEVICE
+MP4 & MOV
+File Checker
+
+Find out why a recovered video may not play. Check its tracks and index in your browser. Your file stays on this device.
+
+Up to 8 GiB per file · Reads up to 64 MiB of metadata
+
+Drop a video copy here
+Choose a video
+
+MP4 or MOV · Processed locally
+
+Enable JavaScript to run the local analysis.
+Try a sample
+·
+Try a truncated file
+01
+What gets checked
+
+Track type, frame size, duration and the location of each indexed sample in standard H.264 MP4 and MOV files.
+
+02
+What stays unknown
+
+A readable index cannot confirm playback or prove that every frame is original. No video is repaired or overwritten.
+
+03
+Still have the card?
+
+Stop recording to it. Keep the original intact and work from a separate copy. This page only checks individual files.
+
+DiskOtter · Local video tools
+Read-only · No upload · No account

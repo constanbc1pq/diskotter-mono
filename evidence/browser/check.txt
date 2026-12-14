@@ -1,0 +1,4 @@
+Chrome 159.0.8154.58
+en sample, truncated, change, export, reset, cancel, navigation and no-script OK
+zh sample, truncated, change, export, reset, cancel, navigation and no-script OK
+external requests 0 browser errors 0

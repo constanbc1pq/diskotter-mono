@@ -1,0 +1,10 @@
+[[Recovered MP4 won’t play? Three checks to try|恢复出来的 MP4 打不开？三步排查]]
+[[Check a recovered MP4 for a missing index, misplaced samples or a low-resolution preview.|从索引丢失、数据错拼和低分辨率代理三个方面排查恢复后无法播放的 MP4。]]
+[[Check a video|检测视频]]
+<article><div class="label">[[Troubleshooting|排查指南]]</div><h1>[[Recovered MP4 won’t play?|恢复出来的 MP4 打不开？]]</h1>
+<p>[[Keep the recovered file and its original card unchanged. Work on a separate copy. Start with the size and recording settings, then check the index before trying a repair.|先保留恢复文件和原卡，在另一份副本上操作。核对文件大小和拍摄设置，再检查索引。]]</p>
+<h2>[[1. Check the movie index|1. 检查索引是否存在]]</h2><p>[[In a test clip with a tail index, removing the last 14 bytes makes a box extend past the end. Try the truncated example in the checker. A missing moov index alone leaves the condition of the frames unknown.|测试短片的索引在末尾。删去最后 14 个字节后，声明的区块超出了文件末尾。可在检测器中试用截断样例。如果只是找不到 moov 索引，仍无法单凭这一点判断视频画面是否损坏。]]</p>
+<h2>[[2. Compare the sample offsets|2. 核对音视频数据的位置]]</h2><p>[[One synthetic test points the first sample into the file header. The checker flags this address because it falls outside the media data. A wrong fragment inside the data region can still pass this check. Try decoding a separate copy and compare the whole clip.|我们把一个合成样本的首个视频包位置改到了文件头。检测器会提示位置越界。如果错误片段恰好位于媒体区内，结构检查可能通过。请用独立副本做解码检查并核对全片。]]</p>
+<h2>[[3. Rule out a preview copy|3. 排除低清代理文件]]</h2><p>[[A readable 96 × 64 test clip has a valid index. If your recording was 4K, a file this small might be a preview. Compare the frame dimensions with your camera settings and look for a larger copy.|96 × 64 的测试短片也能有完整的索引。如果当时拍的是 4K，低清文件可能只是代理。请核对分辨率和拍摄模式，再寻找同一时段的较大文件。]]</p>
+<p>[[If the device repeatedly disconnects or makes unusual noises, stop reading it and seek a specialist assessment.|如果设备反复掉线或出现异响，请停止读取并咨询专业人员。]]</p>
+<a class="primary guide" href="../../tools/mp4-check/index.html">[[Check a video|检测视频]] →</a></article>

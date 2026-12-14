@@ -1,0 +1,21 @@
+[[Free MP4 &amp; MOV File Checker|免费 MP4 和 MOV 视频文件检测]]
+[[Check tracks and file structure without uploading your video. Find out what to try next if the file will not play.|在浏览器本机检查 MP4 或 MOV 的轨道、时长、索引和截断迹象。文件无需上传，检查后可保存报告。]]
+[[Troubleshooting|排查指南]]
+<section class="stage"><div><div class="label"><span class="dot"></span>[[Runs on your device|浏览器本地运行]]</div>
+<h1>[[MP4 &amp; MOV<br><span>File Checker</span>|MP4 / MOV<br><span>视频文件检测</span>]]</h1>
+<p class="lead">[[Find out why a recovered video may not play. Check its tracks and index in your browser. Your file stays on this device.|恢复出的视频打不开？在浏览器里检查轨道和索引，定位截断或错拼的迹象。文件始终留在本机。]]</p>
+<p class="small">[[Up to 8 GiB per file · Reads up to 64 MiB of metadata|单文件上限 8 GiB · 最多读取 64 MiB 元数据]]</p></div>
+<div class="panel"><div class="drop" id="area">
+<svg viewBox="0 0 84 84" aria-hidden="true"><path fill="#c9e6db" d="M5 34Q5 12 32 11L59 18Q80 21 78 46T45 76Q9 77 5 34"/><rect x="14" y="18" width="55" height="45" rx="7" fill="white" stroke="#146350" stroke-width="3"/><path stroke="#146350" stroke-dasharray="5 4" stroke-width="3" d="M20 25H65M20 56H48"/><path fill="#146350" d="M35 31V51L51 41Z"/><circle cx="62" cy="57" r="11" fill="#ffd078" stroke="#146350" stroke-width="3"/><path d="M70 65L78 73" stroke="#146350" stroke-linecap="round" stroke-width="5"/></svg>
+<h2>[[Drop a video copy here|将视频副本拖到这里]]</h2>
+<input type="file" id="file" hidden><button id="choose" class="primary">[[Choose a video|选择视频副本]]</button>
+<p class="small">[[MP4 or MOV · Processed locally|MP4 或 MOV · 只读检查]]</p>
+<p id="status" aria-live="polite"></p><button id="cancel" hidden>[[Cancel|取消]]</button>
+<noscript>[[Enable JavaScript to run the local analysis.|请启用 JavaScript 运行本地分析。]]</noscript></div>
+<div class="actions"><button id="example">[[Try a sample|试用正常样例]]</button>·<button id="broken">[[Try a truncated file|试用截断样例]]</button></div></div></section>
+<section id="result" aria-live="polite" hidden><h2 id="outcome" tabindex="-1"></h2><p id="reason"></p><dl id="tracks"></dl>
+<div class="small">[[Playback, origin and export have not been checked.|尚未验证播放、来源和导出。]]</div>
+<div class="actions"><button id="save">[[Save report|保存报告]]</button><button id="reset" hidden>[[Reset|重置]]</button></div></section>
+<section class="notes"><div><span class="n">01</span><h3>[[What gets checked|检查哪些内容]]</h3><p>[[Track type, frame size, duration and the location of each indexed sample in standard H.264 MP4 and MOV files.|检查常规 H.264 视频的轨道类型、画面尺寸、时长和每个索引数据包的位置。]]</p></div>
+<div><span class="n">02</span><h3>[[What stays unknown|哪些结论还不能下]]</h3><p>[[A readable index cannot confirm playback or prove that every frame is original. No video is repaired or overwritten.|索引可读并不能证明全片可播放或每一帧都来自原片。工具不会修复或覆盖文件。]]</p></div>
+<div><span class="n">03</span><h3>[[Still have the card?|还保留着原卡？]]</h3><p>[[Stop recording to it. Keep the original intact and work from a separate copy. This page only checks individual files.|请停止向卡内写入。保留原卡，在其他介质上处理副本。这个页面只检查单个文件。]]</p></div></section>

@@ -1,0 +1,65 @@
+{
+  "checks": {
+    "decode": "unchecked",
+    "export": "unchecked",
+    "provenance": "unchecked",
+    "structure": "structure_readable"
+  },
+  "container": "MP4 / ISO BMFF",
+  "coverage": {
+    "bytes_read": "1843",
+    "length": "81650",
+    "ranges": [
+      [
+        "0",
+        "12"
+      ],
+      [
+        "32",
+        "40"
+      ],
+      [
+        "1847",
+        "1863"
+      ],
+      [
+        "40",
+        "1847"
+      ]
+    ]
+  },
+  "engine_version": "0.1.0",
+  "findings": [
+    {
+      "code": "index_checked",
+      "reason": "The inspected sample offsets fit within media data. Playback was not tested."
+    }
+  ],
+  "input_kind": "video_copy",
+  "limitations": [
+    "provenance_unchecked",
+    "decode_unchecked",
+    "export_unchecked"
+  ],
+  "next_action": "verify_playback",
+  "schema_version": 1,
+  "tracks": [
+    {
+      "codec": "H.264",
+      "dimensions": [
+        352,
+        198
+      ],
+      "duration_ms": "1000",
+      "kind": "video",
+      "samples": 13
+    },
+    {
+      "codec": "mp4a",
+      "dimensions": null,
+      "duration_ms": "1033",
+      "kind": "audio",
+      "samples": 45
+    }
+  ]
+}
