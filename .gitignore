@@ -1,0 +1,17 @@
+/target/
+**/target/
+**/node_modules/
+apps/web/dist/
+apps/desktop/gen/
+**/__pycache__/
+*.img
+*.raw
+*.vhd*
+*.iso
+*.mp4
+*.mov
+*.log
+.env*
+.DS_Store
+/qa/generated/
+
