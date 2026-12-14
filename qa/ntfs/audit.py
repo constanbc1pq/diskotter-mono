@@ -49,6 +49,23 @@ def audit(root,exe=None):
             results={(r['path'],r['sha256']) for r in report}
             print('BASE correct path and content',len(expected&results),'of 80, extras',len(results-expected))
             assert results==expected and len(report)==80
+        if exe and rows[0]['group'] in ('DEL','SAFE'):
+            got=isolated(exe,'ntfs-deleted',p,source/(key+'.gaps.json'))
+            assert got.returncode==0,got.stderr[:100]
+            result=json.loads(got.stdout)
+            candidates={e['record_id']:e for e in result['candidates']}
+            if rows[0]['group']=='SAFE':
+                assert not candidates
+                print('SAFE 20/20 withheld, including five active replacements')
+            else:
+                for label in ('shift_delete','empty_bin','application'):
+                    score=sum(candidates.get(r['number'],{}).get('sha256')==r['sha256'] for r in rows if r['case']==label)
+                    print(label,score,'/20')
+                paths=sum(candidates.get(r['number'],{}).get('path')==r['path'] for r in rows if r['trusted_path'])
+                hits=sum(candidates.get(r['number'],{}).get('sha256')==r['sha256'] for r in rows)
+                assert all(candidates.get(r['number'],{}).get('path') is None for r in rows if not r['trusted_path'])
+                print('DEL hashes',hits,'/60, eligible paths',paths,'/40')
+                assert paths>=36 and hits>=54
         assert sha(p.read_bytes())==item['after']
     assert counts=={'BASE':[80,80,80],'DEL':[60,60,40],'SAFE':[20,5,0],'RAW':[10,10,0],'FMT':[60,60,30]}
     print('Answer reads denied; all ten image headers readable; ten post-test image digests unchanged')

@@ -1,0 +1,321 @@
+//! Candidate discovery. Paths are local hints, never destination paths.
+use super::*;
+use serde::Serialize;
+#[derive(Serialize)]
+pub struct Candidate {
+    pub record_id: u64,
+    pub name: String,
+    pub path: Option<String>,
+    pub length: String,
+    pub sha256: String,
+    pub origin: &'static str,
+    #[serde(skip)]
+    data: Content,
+}
+enum Content {
+    Local(Vec<u8>),
+    Ranges(Vec<Run>),
+}
+#[derive(Serialize)]
+pub struct Layout {
+    pub cluster_bytes: u64,
+    pub table_offset: String,
+    pub candidates: Vec<Candidate>,
+    pub withheld: usize,
+}
+impl Candidate {
+    /// Stream a selected candidate through the original read-only source.
+    /// Only commit a new output after this returns success.
+    pub fn stream(&self, src: &dyn Source, mut consume: impl FnMut(&[u8]) -> bool) -> Result<()> {
+        let mut h = Sha256::new();
+        let mut push = |b: &[u8]| {
+            h.update(b);
+            if consume(b) {
+                Ok(())
+            } else {
+                Err(Bad)
+            }
+        };
+        match &self.data {
+            Content::Local(b) => push(b)?,
+            Content::Ranges(ranges) => {
+                for r in ranges {
+                    let mut n = 0;
+                    while n < r.len {
+                        let len = (r.len - n).min(MAX_WINDOW as u64);
+                        push(&src.read(r.off + n, len as usize)?)?;
+                        n += len;
+                    }
+                }
+            }
+        }
+        if format!("{:x}", h.finalize()) != self.sha256 {
+            return Err(Bad);
+        }
+        Ok(())
+    }
+    pub fn preview(&self, src: &dyn Source) -> Result<Vec<u8>> {
+        match &self.data {
+            Content::Local(b) => Ok(b[..b.len().min(512)].to_vec()),
+            Content::Ranges(rr) => {
+                let r = rr.first().ok_or(Bad)?;
+                Ok(src.read(r.off, r.len.min(512) as usize)?)
+            }
+        }
+    }
+}
+fn records(v: Volume) -> Result<Records> {
+    let first = parse(v, v.read(v.mft, v.record)?)?;
+    if first.deleted
+        || first.name.as_ref().map(|x| x.1.as_str()) != Some("$MFT")
+        || first.parts.len() != 1
+        || !first.links.is_empty()
+    {
+        return Err(Unsupported);
+    }
+    let d = &first.parts[0].data;
+    let Data::External { map, .. } = d else {
+        return Err(Bad);
+    };
+    if map.first().map(|r| r.off) != Some(v.mft) {
+        return Err(Bad);
+    }
+    let b = collect(v, d, MAX_MFT)?;
+    if b.len() % v.record != 0 {
+        return Err(Bad);
+    }
+    let mut all = Records::new();
+    for (i, b) in b.chunks_exact(v.record).enumerate() {
+        if &b[..4] != b"FILE" {
+            continue;
+        }
+        match parse(v, b.to_vec()) {
+            Ok(r) => {
+                all.insert(i as u64, r);
+            }
+            Err(_) if b[22] & 1 == 0 => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    if !all.get(&5).is_some_and(|f| f.dir && !f.deleted) {
+        return Err(Bad);
+    }
+    Ok(all)
+}
+struct Occupied {
+    bits: Vec<u8>,
+    cluster: u64,
+}
+impl Occupied {
+    fn new(v: Volume, all: &Records) -> Result<Self> {
+        let rec = all
+            .get(&6)
+            .filter(|r| {
+                !r.deleted
+                    && r.parts.len() == 1
+                    && r.name.as_ref().is_some_and(|n| n.1 == "$Bitmap")
+            })
+            .ok_or(Bad)?;
+        let mut bits = collect(v, &rec.parts[0].data, 64 << 20)?;
+        if bits.len() as u64 * 8 < v.size / v.cluster {
+            return Err(Bad);
+        }
+        for r in all.values().filter(|r| !r.deleted) {
+            for p in &r.parts {
+                if let Data::External { map, .. } = &p.data {
+                    for run in map {
+                        for cluster in run.off / v.cluster..(run.off + run.len) / v.cluster {
+                            let b = bits.get_mut((cluster / 8) as usize).ok_or(Bad)?;
+                            *b |= 1 << (cluster % 8);
+                        }
+                    }
+                }
+            }
+        }
+        Ok(Self {
+            bits,
+            cluster: v.cluster,
+        })
+    }
+    fn free(&self, run: &Run) -> bool {
+        (run.off / self.cluster..(run.off + run.len).div_ceil(self.cluster)).all(|c| {
+            self.bits
+                .get((c / 8) as usize)
+                .is_some_and(|b| b & (1 << (c % 8)) == 0)
+        })
+    }
+}
+fn recycle_path(buf: &[u8], expected: u64) -> Result<String> {
+    if num::<8>(buf, 8)? != expected {
+        return Err(Bad);
+    }
+    let text = match num::<8>(buf, 0)? {
+        1 => buf.get(24..544).ok_or(Bad)?,
+        2 => {
+            let n = num::<4>(buf, 24)? as usize;
+            if n > 32768 {
+                return Err(Limit);
+            }
+            buf.get(28..28 + 2 * n).ok_or(Bad)?
+        }
+        _ => return Err(Unsupported),
+    };
+    let words: Vec<_> = text
+        .chunks_exact(2)
+        .map(|b| u16::from_le_bytes([b[0], b[1]]))
+        .take_while(|w| *w != 0)
+        .collect();
+    let name = String::from_utf16(&words)
+        .map_err(|_| Bad)?
+        .replace('\\', "/");
+    if !name.as_bytes().first().is_some_and(u8::is_ascii_alphabetic) || !name[1..].starts_with(":/")
+    {
+        return Err(Bad);
+    }
+    let tail = &name[3..];
+    if tail
+        .split('/')
+        .any(|s| s.is_empty() || s == "." || s == ".." || s.contains(':'))
+    {
+        return Err(Bad);
+    }
+    Ok(tail.into())
+}
+fn candidate(
+    v: Volume,
+    parts: Vec<&Data>,
+    used: &Occupied,
+    budget: &mut u64,
+) -> Result<(Content, u64, String)> {
+    let mut hash = Sha256::new();
+    let length = match parts.first().ok_or(Bad)? {
+        Data::Local(b) => b.len() as u64,
+        Data::External {
+            first: 0, logical, ..
+        } => *logical,
+        _ => return Err(Bad),
+    };
+    *budget = budget.checked_sub(length).ok_or(Limit)?;
+    let content = match parts[0] {
+        Data::Local(b) => {
+            hash.update(b);
+            Content::Local(b.clone())
+        }
+        Data::External { .. } => {
+            let mut ranges = vec![];
+            let mut left = length;
+            for p in parts {
+                let Data::External { map, .. } = p else {
+                    return Err(Bad);
+                };
+                for r in map {
+                    if left == 0 || !used.free(r) {
+                        return Err(Bad);
+                    }
+                    let n = r.len.min(left);
+                    visit(v, std::slice::from_ref(r), n, |b| hash.update(b))?;
+                    ranges.push(Run {
+                        off: r.off + v.start,
+                        len: n,
+                    });
+                    left -= n;
+                }
+            }
+            if left != 0 || ranges.is_empty() {
+                return Err(Bad);
+            }
+            Content::Ranges(ranges)
+        }
+    };
+    Ok((content, length, format!("{:x}", hash.finalize())))
+}
+fn build(v: Volume, all: &Records, used: &Occupied, old: bool, budget: &mut u64) -> Result<Layout> {
+    let mut layout = Layout {
+        cluster_bytes: v.cluster,
+        table_offset: v.mft.to_string(),
+        candidates: vec![],
+        withheld: 0,
+    };
+    let mut info: BTreeMap<(u64, &str), Vec<&Record>> = BTreeMap::new();
+    let recycle = |parent: u64| {
+        all.get(&(parent & MASK)).is_some_and(|p| {
+            p.dir
+                && p.seq == parent >> 48
+                && !p.deleted
+                && p.name
+                    .as_ref()
+                    .is_some_and(|n| n.1.eq_ignore_ascii_case("$Recycle.Bin"))
+        })
+    };
+    for f in all.values().filter(|f| f.deleted && !f.dir) {
+        if let Some((parent, name)) = &f.name {
+            if let Some(k) = name.strip_prefix("$I").filter(|_| recycle(*parent)) {
+                info.entry((*parent, k)).or_default().push(f)
+            }
+        }
+    }
+    for (&id, r) in all {
+        if id < 16 || r.dir || r.deleted == old || r.base != 0 {
+            continue;
+        }
+        if layout.candidates.len() >= 10_000 {
+            return Err(Limit);
+        }
+        let Some((parent, name)) = &r.name else {
+            continue;
+        };
+        if recycle(*parent) && name.starts_with("$I") {
+            continue;
+        }
+        let res = parts(all, id, r).and_then(|p| candidate(v, p, used, budget));
+        let (data, length, sha256) = match res {
+            Ok(x) => x,
+            Err(Limit) => return Err(Limit),
+            Err(_) => {
+                layout.withheld += 1;
+                continue;
+            }
+        };
+        let mut origin = if old {
+            "prior_layout"
+        } else {
+            "deleted_record"
+        };
+        let mut hint = path(all, id).ok();
+        if let Some(k) = name.strip_prefix("$R").filter(|_| recycle(*parent)) {
+            origin = "recycle_pair";
+            hint = info
+                .get(&(*parent, k))
+                .filter(|x| x.len() == 1)
+                .and_then(|x| match x[0].parts.as_slice() {
+                    [Part {
+                        data: Data::Local(b),
+                        ..
+                    }] => recycle_path(b, length).ok(),
+                    _ => None,
+                });
+        }
+        let name = hint
+            .as_deref()
+            .and_then(|s| s.rsplit('/').next())
+            .unwrap_or(name)
+            .to_string();
+        layout.candidates.push(Candidate {
+            record_id: id,
+            name,
+            path: hint,
+            length: length.to_string(),
+            sha256,
+            origin,
+            data,
+        });
+    }
+    Ok(layout)
+}
+pub fn deleted(source: &dyn Source) -> Result<Layout> {
+    let v = Volume::locate(source)?;
+    let all = records(v)?;
+    let used = Occupied::new(v, &all)?;
+    let mut budget = MAX_HASH;
+    build(v, &all, &used, false, &mut budget)
+}

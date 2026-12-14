@@ -4,6 +4,7 @@
 use diskotter_source::{ReadError, Source, MAX_WINDOW};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashSet};
+pub mod recovery;
 mod volume;
 use volume::{runs, Run, Volume};
 
@@ -80,6 +81,7 @@ struct Link {
 }
 #[derive(Default, Debug)]
 struct Record {
+    deleted: bool,
     seq: u64,
     base: u64,
     dir: bool,
@@ -158,10 +160,11 @@ fn parse(v: Volume, mut b: Vec<u8>) -> Result<Record> {
     let used = num::<4>(&b, 24)? as usize;
     let mut pos = num::<2>(&b, 20)? as usize;
     let flags = num::<2>(&b, 22)?;
-    if flags & 1 == 0 || used > b.len() || pos < 48 {
+    if used > b.len() || pos < 48 {
         return Err(Bad);
     }
     let mut rec = Record {
+        deleted: flags & 1 == 0,
         seq: num::<2>(&b, 16)?,
         base: num::<8>(&b, 32)?,
         dir: flags & 2 != 0,
@@ -280,7 +283,7 @@ fn path(records: &Records, mut id: u64) -> Result<String> {
         names.push(name.as_str());
         id = parent & MASK;
         let folder = records.get(&id).ok_or(Bad)?;
-        if !folder.dir || folder.seq != parent >> 48 || folder.base != 0 {
+        if folder.deleted || !folder.dir || folder.seq != parent >> 48 || folder.base != 0 {
             return Err(Bad);
         }
     }
@@ -299,7 +302,8 @@ fn parts<'a>(records: &'a Records, id: u64, r: &'a Record) -> Result<Vec<&'a Dat
     for link in &r.links {
         let number = link.reference & MASK;
         let extent = records.get(&number).ok_or(Bad)?;
-        if link.vcn != expected
+        if extent.deleted != r.deleted
+            || link.vcn != expected
             || extent.seq != link.reference >> 48
             || (number != id && extent.base != (id | (r.seq << 48)))
         {
@@ -330,7 +334,7 @@ pub struct Entry {
 pub fn index(source: &dyn Source) -> Result<Vec<Entry>> {
     let v = Volume::locate(source)?;
     let head = parse(v, v.read(v.mft, v.record)?)?;
-    if !head.links.is_empty() || head.parts.len() != 1 {
+    if head.deleted || !head.links.is_empty() || head.parts.len() != 1 {
         return Err(Unsupported);
     }
     let table = collect(v, &head.parts[0].data, MAX_MFT)?;
