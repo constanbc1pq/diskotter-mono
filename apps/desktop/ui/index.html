@@ -1,3 +1,14 @@
-<!doctype html><html lang="en"><meta charset="utf-8"><title>DiskOtter</title>
-<h1>DiskOtter</h1><p id="state">Opening read-only workspace…</p>
-<script src="main.js"></script></html>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DiskOtter · Read-only workspace</title><link rel="stylesheet" href="main.css"></head>
+<body><header><strong>DiskOtter</strong><span>Local workspace &nbsp; / &nbsp; Read only</span></header>
+<main><aside><small>INPUT TYPE</small>
+<button data-mode="video" aria-pressed="true">Video copy</button><button data-mode="card">Card image</button>
+<small>NTFS IMAGE</small><button data-mode="deleted">Deleted files</button><button data-mode="formatted">Quick format</button>
+<p>For unstable drives, stop repeated reads. Work on a separate image or copy.</p></aside>
+<section><small>DISKOTTER &nbsp; / &nbsp; DIAGNOSTICS</small><h1 id="heading">Check a video copy</h1>
+<p id="help"></p>
+<div class="box"><div id="status" role="status">Ready</div><progress hidden id="progress" max="100"></progress>
+<div id="report"></div><button class="primary" id="choose" disabled>Choose file</button>
+<button id="cancel" hidden>Cancel</button></div>
+<p id="note">This build never writes to the input. Recovery and export are unavailable.</p></section></main>
+<script src="main.js"></script></body></html>

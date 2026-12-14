@@ -762,12 +762,21 @@ dependencies = [
 name = "diskotter-desktop"
 version = "0.1.0"
 dependencies = [
+ "diskotter-inspect",
  "diskotter-source",
  "rfd",
  "serde",
  "serde_json",
  "tauri",
  "tauri-build",
+ "uuid",
+]
+
+[[package]]
+name = "diskotter-inspect"
+version = "0.1.0"
+dependencies = [
+ "serde",
 ]
 
 [[package]]

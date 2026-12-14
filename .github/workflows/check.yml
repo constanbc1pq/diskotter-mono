@@ -30,11 +30,14 @@ jobs:
           key: desktop-${{ runner.os }}-${{ hashFiles('apps/desktop/Cargo.lock') }}-${{ github.sha }}
           restore-keys: desktop-${{ runner.os }}-${{ hashFiles('apps/desktop/Cargo.lock') }}-
       - run: cargo build --locked --manifest-path apps/desktop/Cargo.toml
-      - name: Verify WebView startup and renderer IPC
+      - run: cargo test --locked --manifest-path apps/desktop/Cargo.toml
+      - run: python qa/desktop_fixtures.py
+      - name: Verify all four WebView flows and renderer IPC
         shell: pwsh
         run: |
-          $p = Start-Process -FilePath apps/desktop/target/debug/diskotter-desktop.exe -ArgumentList '--smoke-test' -RedirectStandardOutput ready.txt -PassThru
+          $p = Start-Process -FilePath apps/desktop/target/debug/diskotter-desktop.exe -ArgumentList '--smoke-test' -RedirectStandardError err.txt -RedirectStandardOutput ready.txt -PassThru
           if (-not $p.WaitForExit(60000)) { $p.Kill(); throw 'WebView did not report readiness' }
           if ($p.ExitCode -ne 0 -or -not (Select-String -Path ready.txt -SimpleMatch DISKOTTER_UI_READY -Quiet)) { throw 'Renderer handshake failed' }
+          if (Select-String -Path ready.txt,err.txt -SimpleMatch PRIVATE_MARKER -Quiet) { throw 'Sensitive marker in log' }
           Get-Content ready.txt
 
