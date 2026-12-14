@@ -82,6 +82,70 @@ fn verify_bytes(job: &Job, source: &mut impl Read, expected: &str) -> Result<()>
     }
     Ok(())
 }
+/// A saved selection cannot supply source or destination paths, extents or
+/// permissions. Always match it against a newly checked host-side result.
+#[derive(serde::Serialize, serde::Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct Batch {
+    version: u8,
+    selection: Vec<usize>,
+    key: String,
+}
+const BATCH: &str = "DiskOtter-selection.json";
+fn read_batch(file: &Path) -> Result<Batch> {
+    let handle = std::fs::File::open(file).map_err(|_| "invalid_batch")?;
+    let meta = handle.metadata().map_err(|_| "invalid_batch")?;
+    if !meta.is_file() || meta.len() > 32768 {
+        return Err("invalid_batch");
+    }
+    let value: Batch = serde_json::from_reader(handle.take(32769)).map_err(|_| "invalid_batch")?;
+    if value.version != 1
+        || value.selection.is_empty()
+        || value.selection.len() > 1000
+        || value.selection.windows(2).any(|w| w[0] >= w[1])
+    {
+        return Err("invalid_batch");
+    }
+    Ok(value)
+}
+#[cfg(windows)]
+pub fn reopen(job: &Job, layout: usize, folder: &Path) -> Result<Vec<usize>> {
+    let path = folder.join(BATCH);
+    let dest = disk(folder)?;
+    if dest == job.source_disk()? || disk(&path)? != dest {
+        return Err("same_disk");
+    }
+    let batch = read_batch(&path)?;
+    let results = job.results()?;
+    let group = results.get(layout).ok_or("invalid_selection")?;
+    if batch.selection.iter().any(|&i| i >= group.candidates.len()) {
+        return Err("invalid_batch");
+    }
+    job.confirm_source()?;
+    let expected = job.batch_key(group, &batch.selection)?;
+    if expected != batch.key {
+        return Err("invalid_batch");
+    }
+    job.check()?;
+    Ok(batch.selection)
+}
+fn save_batch(dir: &Path, dest: u32, batch: &Batch) -> Result<()> {
+    let path = dir.join(BATCH);
+    if path.try_exists().map_err(|_| "invalid_batch")? {
+        if disk(&path)? != dest || read_batch(&path)? != *batch {
+            return Err("invalid_batch");
+        }
+        return Ok(());
+    }
+    let mut out = tempfile::NamedTempFile::new_in(dir).map_err(|_| "cannot_create")?;
+    serde_json::to_writer(&mut out, batch).map_err(|_| "write_failed")?;
+    out.as_file_mut().sync_all().map_err(|_| "write_failed")?;
+    if disk(dir)? != dest {
+        return Err("unknown_disk");
+    }
+    out.persist_noclobber(path).map_err(|_| "cannot_commit")?;
+    Ok(())
+}
 pub fn save(job: &Job, layout: usize, mut items: Vec<usize>, dir: &Path) -> Result<usize> {
     let layouts = job.results()?;
     let entries = &layouts.get(layout).ok_or("invalid_selection")?.candidates;
@@ -107,6 +171,15 @@ pub fn save(job: &Job, layout: usize, mut items: Vec<usize>, dir: &Path) -> Resu
     if !folder.is_dir() || disk(&folder)? != destination {
         return Err("unknown_disk");
     }
+    save_batch(
+        &folder,
+        destination,
+        &Batch {
+            version: 1,
+            selection: items.clone(),
+            key,
+        },
+    )?;
     let mut required = 1u64 << 20;
     let mut pending = vec![];
     for &i in &items {
@@ -164,6 +237,13 @@ fn names_are_single_components() {
         "test:stream",
         "trailing. ",
         r"C:\foo",
+        r"\\server\share\secret",
+        r"\\?\GLOBALROOT\Device",
+        "AUX.txt",
+        "com1",
+        "same/leaf",
+        r"same\leaf",
+        "\u{0}bad",
     ] {
         let leaf = safe_leaf(0, name);
         assert_eq!(Path::new(&leaf).components().count(), 1);
@@ -214,31 +294,73 @@ pub fn image(job: &Job, dir: &Path) -> Result<String> {
     {
         return Err("no_space");
     }
+    // Keep one append-only map per attempt on the destination. Previous
+    // logs never instruct the resumable reader to skip a range.
+    if disk(&target)? != dest {
+        return Err("unknown_disk");
+    }
+    let mut log = std::fs::File::create_new(
+        target.join(format!("{name}-{}.map.jsonl", uuid::Uuid::new_v4())),
+    )
+    .map_err(|_| "cannot_create")?;
+    let mut record = |state: &str,
+                      covered: u64,
+                      failed: usize,
+                      digest: Option<String>|
+     -> Result<()> {
+        let entry = serde_json::json!({"schema":1,"state":state,"total":len.to_string(),
+            "checked_prefix":[0,covered.to_string()],"unconfirmed":[covered.to_string(),len.to_string()],
+            "failed_window":if failed==0{None}else{Some((covered.to_string(),failed))},"sha256":digest});
+        writeln!(log, "{entry}")
+            .and_then(|_| log.sync_data())
+            .map_err(|_| "write_failed")
+    };
+    record(if resume { "resuming" } else { "started" }, 0, 0, None)?;
     let mut offset = 0;
     let mut hash = Sha256::new();
     let mut buf = vec![0u8; MAX_WINDOW];
     let mut last = std::time::Instant::now();
     let mut written = 0;
     while offset < len {
-        job.check()?;
+        if job.check().is_err() {
+            file.sync_data().map_err(|_| "write_failed")?;
+            record("paused", offset, 0, None)?;
+            return Err("cancelled");
+        }
         let left = if offset < prior {
             prior - offset
         } else {
             len - offset
         };
         let n = left.min(MAX_WINDOW as u64) as usize;
-        let data = job.read(offset, n).map_err(|_| "image_interrupted")?;
+        let data = match job.read(offset, n) {
+            Ok(bytes) => bytes,
+            Err(_) => {
+                file.sync_data().map_err(|_| "write_failed")?;
+                if job.check().is_err() {
+                    record("paused", offset, 0, None)?;
+                    return Err("cancelled");
+                }
+                record("read_error", offset, n, None)?;
+                return Err("image_interrupted");
+            }
+        };
         if offset < prior {
             file.read_exact(&mut buf[..n])
                 .map_err(|_| "checkpoint_mismatch")?;
             if data != buf[..n] {
+                record("input_changed", offset, 0, None)?;
                 return Err("checkpoint_mismatch");
             }
         } else {
-            file.write_all(&data).map_err(|_| "write_failed")?;
+            if file.write_all(&data).is_err() {
+                let _ = record("write_error", offset, 0, None);
+                return Err("write_failed");
+            }
             written += n;
             if written >= 64 << 20 || last.elapsed().as_secs() >= 5 {
                 file.sync_data().map_err(|_| "write_failed")?;
+                record("checkpoint", offset + n as u64, 0, None)?;
                 written = 0;
                 last = std::time::Instant::now();
             }
@@ -247,6 +369,7 @@ pub fn image(job: &Job, dir: &Path) -> Result<String> {
         offset += n as u64;
     }
     file.sync_all().map_err(|_| "write_failed")?;
+    record("verifying", offset, 0, None)?;
     file.rewind().map_err(|_| "verify_failed")?;
     let mut readback = Sha256::new();
     loop {
@@ -259,6 +382,7 @@ pub fn image(job: &Job, dir: &Path) -> Result<String> {
     }
     let digest = hash.finalize();
     if digest != readback.finalize() {
+        record("readback_mismatch", 0, 0, None)?;
         return Err("verify_failed");
     }
     job.confirm_source()?;
@@ -267,5 +391,10 @@ pub fn image(job: &Job, dir: &Path) -> Result<String> {
     }
     drop(file);
     diskotter_winread::finish_image(&part, &done)?;
+    if record("complete", len, 0, Some(format!("{digest:x}"))).is_err() {
+        return Ok(format!(
+            "{name}.img · SHA-256 {digest:x} · Final map update unavailable"
+        ));
+    }
     Ok(format!("{name}.img · SHA-256 {digest:x}"))
 }

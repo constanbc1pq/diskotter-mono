@@ -214,6 +214,36 @@ async fn preview_media(
     Ok(tauri::ipc::Response::new(bytes))
 }
 #[tauri::command]
+async fn load_batch(
+    id: String,
+    layout: usize,
+    jobs: State<'_, Jobs>,
+) -> Result<Option<Vec<usize>>, &'static str> {
+    let job = jobs.find(&id)?;
+    #[cfg(windows)]
+    {
+        let Some(folder) = rfd::AsyncFileDialog::new()
+            .set_title("Choose a previous DiskOtter batch folder on another disk")
+            .pick_folder()
+            .await
+        else {
+            return Ok(None);
+        };
+        let selection = tauri::async_runtime::spawn_blocking(move || {
+            export::reopen(&job, layout, folder.path())
+        })
+        .await
+        .map_err(|_| "worker_failed")??;
+        jobs.find(&id)?;
+        Ok(Some(selection))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (job, layout);
+        Err("windows_only")
+    }
+}
+#[tauri::command]
 async fn save_candidates(
     id: String,
     layout: usize,
@@ -288,6 +318,7 @@ fn main() {
             preview,
             preview_media,
             save_candidates,
+            load_batch,
             close_job
         ])
         .run(tauri::generate_context!())

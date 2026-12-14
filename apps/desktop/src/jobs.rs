@@ -62,6 +62,7 @@ pub struct Job {
     mode: Mode,
     image: Arc<dyn Source>,
     decoder: Option<std::fs::File>,
+    image_stamp: Option<std::time::SystemTime>,
     choices: OnceLock<Arc<Vec<recovery::Folder>>>,
     pub(crate) path: std::path::PathBuf,
     results: Mutex<Option<Arc<Vec<Layout>>>>,
@@ -92,6 +93,7 @@ impl Jobs {
         let id = uuid::Uuid::new_v4().to_string();
         let job = Arc::new(Job {
             id: id.clone(),
+            image_stamp: path.metadata().and_then(|m| m.modified()).ok(),
             decoder: if mode == Mode::Video && std::env::var_os("DISKOTTER_FFMPEG").is_some() {
                 image.decoder_input().ok()
             } else {
@@ -143,6 +145,7 @@ impl Jobs {
             id: ticket.id.clone(),
             mode,
             decoder: None,
+            image_stamp: None,
             image: Arc::new(source),
             path,
             binding: Some(binding),
@@ -173,6 +176,7 @@ impl Jobs {
             id: ticket.id.clone(),
             mode: prev.mode,
             decoder: None,
+            image_stamp: prev.image_stamp,
             image: prev.image.clone(),
             #[cfg(windows)]
             binding: prev.binding.clone(),
@@ -221,6 +225,19 @@ impl Job {
         let mut hash = Sha256::new();
         hash.update(b"DiskOtter/verified-output/v1");
         hash.update(self.len().to_le_bytes());
+        if let Some(stamp) = self.image_stamp {
+            let now = self.path.metadata().map_err(|_| "source_changed")?;
+            if now.len() != self.len() || now.modified().ok() != Some(stamp) {
+                return Err("source_changed");
+            }
+            hash.update(
+                stamp
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_nanos()
+                    .to_le_bytes(),
+            );
+        }
         #[cfg(windows)]
         if let Some(b) = &self.binding {
             let p = b
@@ -554,8 +571,81 @@ fn vhd_export() {
         assert_eq!(save(&job, 0, selection.clone(), output.path()), Ok(n));
         assert_eq!(save(&job, 0, selection.clone(), output.path()), Ok(n));
         assert_eq!(output.path().read_dir().unwrap().count(), 1);
+        let prior = output
+            .path()
+            .read_dir()
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        assert_eq!(
+            crate::export::reopen(&job, 0, &prior),
+            Ok(selection.clone())
+        );
         jobs.close(&t.id).unwrap();
         assert_eq!(save(&job, 0, selection, output.path()), Err("cancelled"));
         assert_eq!(before, Sha256::digest(std::fs::read(&path).unwrap()));
     }
+
+    // Ten distinct selections over one generated image include identical
+    // basenames in different directories, missing parents and recycle pairs.
+    let path = input.join("FOLDER.img");
+    let before = Sha256::digest(std::fs::read(&path).unwrap());
+    for mask in 1usize..=10 {
+        let dest = tempfile::tempdir().unwrap();
+        let t = jobs.open(Mode::Deleted, &path).unwrap();
+        let job = jobs.find(&t.id).unwrap();
+        job.run(None).unwrap();
+        let list = job.results().unwrap();
+        let files = &list[0].candidates;
+        let items: Vec<_> = (0..files.len())
+            .filter(|i| mask == 10 || mask & (1usize << *i) != 0)
+            .collect();
+        assert!(!items.is_empty());
+        assert_eq!(save(&job, 0, items.clone(), &input), Err("same_disk"));
+        assert_eq!(save(&job, 0, items.clone(), dest.path()), Ok(items.len()));
+        let batch = dest
+            .path()
+            .read_dir()
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        jobs.close(&t.id).unwrap();
+        assert_eq!(save(&job, 0, items.clone(), dest.path()), Err("cancelled"));
+        let again = jobs.open(Mode::Deleted, &path).unwrap();
+        let next = jobs.find(&again.id).unwrap();
+        next.run(None).unwrap();
+        assert_eq!(crate::export::reopen(&next, 0, &batch), Ok(items.clone()));
+        assert_eq!(save(&next, 0, items.clone(), dest.path()), Ok(items.len()));
+        if mask == 10 {
+            let mut queue = vec![batch.clone()];
+            let mut copies = vec![];
+            while let Some(dir) = queue.pop() {
+                for file in dir.read_dir().unwrap() {
+                    let path = file.unwrap().path();
+                    if path.is_dir() {
+                        queue.push(path)
+                    } else if path.extension().is_some_and(|ext| ext == "txt") {
+                        copies.push(path)
+                    }
+                }
+            }
+            assert_eq!(copies.len(), items.len());
+            assert!(
+                copies
+                    .iter()
+                    .filter(|p| p.to_string_lossy().ends_with("notes.txt"))
+                    .count()
+                    >= 2
+            );
+            std::fs::write(&copies[0], b"do not replace").unwrap();
+            assert_eq!(save(&next, 0, items, dest.path()), Err("already_exists"));
+            assert_eq!(std::fs::read(&copies[0]).unwrap(), b"do not replace");
+        }
+        jobs.close(&again.id).unwrap();
+    }
+    assert_eq!(before, Sha256::digest(std::fs::read(&path).unwrap()));
 }

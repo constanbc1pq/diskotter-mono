@@ -14,6 +14,7 @@ function controls(locked){
  busy=locked
  el('disk').disabled=el('refresh-disks').disabled=locked
  el('scan-disk').disabled=locked||!el('disk').value
+ el('resume').disabled=locked
  el('choose').disabled=locked
  el('choose-local').disabled=locked
  el('rescope').disabled=locked
@@ -135,6 +136,10 @@ async function run(local=false,diskId=null){
    const out=await invoke('start',{id:ticket.id})
    if(current===ticket){render(out);return out}
  }catch(e){
+   if(e==='image_interrupted'&&current===ticket){
+     const checked=await invoke('progress',{id:ticket.id}).catch(()=>null)
+     if(current===ticket&&checked!==null)el('report').textContent='Unconfirmed range · bytes '+checked+' to '+ticket.length+' (exclusive). Read details are in the destination map.'
+   }
    if(!ticket||current===ticket)el('status').textContent=accessErrors[e]||(e==='ntfs_unavailable'?'A supported NTFS table could not be read. The image may be incomplete or outside current limits.':e==='raw_image_required'?'Select a sector-aligned IMG, DD or RAW image.':'Unable to read this input. Reopen a stable copy.')
  }finally{
    clearInterval(timer)
@@ -240,6 +245,7 @@ function renderSearch(out){
    return
  }
  search=out
+ el('resume').hidden=!out.export_enabled
  el('files').hidden=false
  out.layouts.forEach((v,i)=>el('layout').add(new Option((v.candidates[0]?.origin==='silent_avc_excerpt_unverified'?'Partial AVC · no audio or timeline':mode==='fragments'?'AVC · check individual results':mode==='card'?(i===0?'Current card files':'Possible older card layout '+i):v.candidates[0]?.origin==='anonymous_content'?'Anonymous · contiguous content':mode==='formatted'?'Earlier layout '+(i+1):mode==='folder'?'Selected folder':'Deleted records')+' · Partition @ '+v.volume_offset+' · '+v.cluster_bytes+' B clusters'+(mode==='card'||v.table_offset==='0'?'':' · MFT @ '+v.table_offset),String(i))))
  changeLayout()
@@ -367,6 +373,24 @@ el('layout').onchange=changeLayout
 el('all').onchange=()=>{
  for(const i of visible)if(el('all').checked)picked.add(i);else picked.delete(i)
  refresh(true)
+}
+el('resume').onclick=async()=>{
+ if(!current||busy||!search)return
+ const ticket=current,layout=layoutIndex()
+ controls(true)
+ el('layout').disabled=true
+ el('resultMsg').textContent='Choose a prior DiskOtter batch folder. The current scan will be compared before restoring selections.'
+ try{
+   const selection=await invoke('load_batch',{id:ticket.id,layout})
+   if(current!==ticket)return
+   if(selection){
+     picked=new Set(selection)
+     el('filter').value=el('folder').value=el('category').value=el('origin').value=''
+     refresh()
+     el('resultMsg').textContent='Selection matched. Review it and choose Save. Select the parent of the previous batch folder to skip verified files.'
+   }else el('resultMsg').textContent='No selection loaded.'
+ }catch(e){if(current===ticket)el('resultMsg').textContent=accessErrors[e]||'Selection mismatch. Rescan the unchanged source with the same scope and record set.'}
+ finally{el('layout').disabled=false;controls(false);if(search)totals()}
 }
 el('save').onclick=async()=>{
  if(!search||busy||!current)return
