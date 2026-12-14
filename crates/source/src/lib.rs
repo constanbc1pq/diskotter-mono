@@ -164,3 +164,5 @@ impl<S: Source> Source for WithGaps<S> {
         self.source.read(o, n)
     }
 }
+
+pub mod scan;
