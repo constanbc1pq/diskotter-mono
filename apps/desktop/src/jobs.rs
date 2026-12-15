@@ -244,11 +244,13 @@ impl Jobs {
             .filter(|job| job.id == id)
             .ok_or("stale_handle")?;
         job.stopped.store(true, Ordering::Release);
+        let closing = jobs.take();
+        drop(jobs);
         #[cfg(target_os = "macos")]
-        if let Some(b) = &job.mac.external {
+        if let Some(b) = closing.as_ref().and_then(|j| j.mac.external.as_ref()) {
             b.close()
         }
-        *jobs = None;
+        drop(closing);
         Ok(())
     }
 }

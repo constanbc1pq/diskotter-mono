@@ -151,8 +151,11 @@ fn progress(id: String, jobs: State<'_, Jobs>) -> Result<String, &'static str> {
     Ok(jobs.find(&id)?.progress())
 }
 #[tauri::command]
-fn close_job(id: String, jobs: State<'_, Jobs>) -> Result<(), &'static str> {
-    jobs.close(&id)
+async fn close_job(id: String, jobs: State<'_, Jobs>) -> Result<(), &'static str> {
+    let jobs = jobs.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || jobs.close(&id))
+        .await
+        .map_err(|_| "worker_failed")?
 }
 #[tauri::command]
 async fn preview(
@@ -405,6 +408,12 @@ async fn mac_control(
     }
 }
 fn main() {
+    #[cfg(target_os = "macos")]
+    if std::env::args().nth(1).as_deref() == Some("--unregister-reader") {
+        let status = diskotter_macread::registration(0);
+        let ok = status == 0 || status == 3 || diskotter_macread::registration(2) == 0;
+        std::process::exit(if ok { 0 } else { 1 })
+    }
     #[cfg(windows)]
     if std::env::args_os()
         .nth(1)

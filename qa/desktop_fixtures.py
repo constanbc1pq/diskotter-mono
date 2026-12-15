@@ -28,3 +28,13 @@ else:
 
 import subprocess, sys
 subprocess.run([sys.executable,'qa/ntfs/folder_fixture.py',p/'FOLDER.img'],check=True)
+
+if sys.platform=='darwin':
+    from apple_fixtures import create
+    apple=p/'APPLE.img'
+    data,_=create(True,False)
+    if apple.exists():
+        assert apple.read_bytes()==data
+    else:
+        with apple.open('xb') as f:
+            f.write(data)

@@ -487,8 +487,10 @@ fn signed_retry_matrix() {
         &src,
     )
     .unwrap();
-    for i in 0..20 {
-        let mode = if i % 2 == 0 {
+    for i in 0..30 {
+        let mode = if i >= 20 {
+            Mode::Apple
+        } else if i % 2 == 0 {
             Mode::Deleted
         } else {
             Mode::Formatted
@@ -497,7 +499,12 @@ fn signed_retry_matrix() {
             let jobs = Jobs::default();
             let token = jobs.open(mode, &src).unwrap();
             let job = jobs.find(&token.id).unwrap();
-            job.run(None).unwrap();
+            if mode == Mode::Apple {
+                job.mac_views().unwrap();
+                job.mac_scan(Some(0), None, true, false).unwrap();
+            } else {
+                job.run(None).unwrap();
+            }
             job
         };
         let dir = tasks.join(i.to_string());

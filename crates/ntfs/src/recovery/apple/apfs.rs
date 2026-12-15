@@ -541,6 +541,7 @@ fn filesystem(c: &Container, sb: &[u8], map: &Map, xid: u64, kind: &'static str)
     let mut paths = BTreeMap::from([(2, String::new())]);
     for &id in dirs.keys() {
         if let Some(path) = path_of(id, &dirs) {
+            view.parents.insert(id, dirs[&id].0);
             view.folders.push(Directory {
                 id,
                 born: inodes[&id].born,

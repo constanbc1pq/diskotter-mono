@@ -243,6 +243,7 @@ pub(super) fn views(src: &dyn Source, r: Region, out: &mut Catalog) -> Result<()
     })?;
     for &id in dirs.keys() {
         if let Some(path) = path_of(id, &dirs) {
+            current.parents.insert(id, dirs[&id].0);
             current.folders.push(Directory {
                 id,
                 born: births[&id],
@@ -251,6 +252,7 @@ pub(super) fn views(src: &dyn Source, r: Region, out: &mut Catalog) -> Result<()
         }
     }
     old.folders = current.folders.clone();
+    old.parents = current.parents.clone();
     for (parent, id, name, data, stale) in entries {
         let v = if stale { &mut old } else { &mut current };
         if stale

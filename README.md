@@ -24,9 +24,11 @@ The UI process never accepts a device path from JavaScript. Windows enumerates h
 
 Candidate previews include up to 16 source ranges in copy order when available, file signatures, local structure checks and up to 16 MiB of selected media. Save at most 1,000 candidates per batch to another physical drive. The client creates a sanitized hierarchy, reads back each temporary copy and commits without replacing an existing file. To resume after reopening, rescan the same source, click **Load previous selection** and choose the prior batch directory. Only matching selections can be loaded. Review the checkboxes and choose the original parent folder to verify and reuse completed copies. Local selection metadata contains indices and a fingerprint, never a target path or authorization token. Keep output away from the original medium as well as the image. DiskOtter cannot infer the original physical drive from a standalone image.
 
-## Mac image workflow
+## Mac recovery preview
 
-Open a complete NTFS, FAT32 or exFAT image. For NTFS, use **Scan a folder** to select a directory inside the image. The Mac build does not open physical drives, parse APFS for recovery or scan live Finder directories. It resolves APFS physical stores only for export safety. Keep the original media disconnected. For an image, the application can identify the device holding the image but cannot infer where it was acquired.
+On Apple Silicon, open **Disks & folders** to select a raw image, an eligible external device, a partition, a volume or a Finder folder. Choose the volume and historical view before scanning. Subfolders are included by default. Existing APFS snapshots, residual checkpoints and anonymous searches have separate results. Open **Backup copies** for authorized plaintext folders.
+
+Raw device access needs existing read permission or the separately signed reader. The local preview has no privileged service. There is no live startup-disk raw mode. Use another physical disk for output. Keep the original disconnected when working from an image, since only the storage hosting that image is identifiable. See [Mac limits and release controls](docs/mac.md). Hardware acceptance is pending.
 
 On both platforms the batch folder includes a selection file and a verified-copy report once all writes succeed. For an independent readback use [the local verifier](apps/research/verify_batch.py). See [operator setup](docs/operations.md) for optional sandbox and release settings. The desktop preview stays free with purchase disabled.
 

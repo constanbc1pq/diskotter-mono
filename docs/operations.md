@@ -54,3 +54,7 @@ Build the Windows binary in release mode. Run apps/release/package.ps1 with Inno
 Use rollout.py check-installer --directory STORE --installer SETUP --manifest FILE for verification. The explicit install operation also checks --cohort against rollout_percent. Use a locally generated random UUIDv4 per participant, never a disk identifier. Default rollout is zero. Stage the matching signed desktop executable with manage.py as the initial version, then stage the newer executable. Close the application and run rollout.py activate --directory STORE --cohort UUID. The original installation must match a staged build. Run rollout.py rollback --directory STORE to restore the previous verified binary without modifying recovery tasks. The verification script requires Python 3.11 and cryptography. qa/release_check.py exercises the switch, damaged and missing updates, receipt folder preservation and new-order stop using disposable inputs and a simulated publisher check.
 
 See [field evaluation](field.md) for intake, rights, independent scoring, performance and release evidence.
+
+## Apple Silicon
+
+See [Mac recovery and signed releases](mac.md) for source limits, independent evaluation, Mac-specific order switches and release commands.

@@ -254,11 +254,24 @@ pub fn save(job: &Job, layout: usize, mut items: Vec<usize>, dir: &Path) -> Resu
         let dir = tree_folder(&folder, f.path.as_deref(), destination)?;
         let file = dir.join(safe_leaf(i, &f.name));
         let relative = file.strip_prefix(&folder).map_err(|_| "invalid_folder")?;
-        verified.push(serde_json::json!({
+        let mut item_report = serde_json::json!({
             "item": i, "relative_output": relative, "bytes": f.length, "sha256": f.sha256,
             "method": f.origin, "path_known": f.path.is_some(),
             "verification": "copy_matches_selected_bytes"
-        }));
+        });
+        if matches!(
+            job.mode,
+            crate::jobs::Mode::Apple
+                | crate::jobs::Mode::Logical
+                | crate::jobs::Mode::Research
+                | crate::jobs::Mode::Anonymous
+        ) {
+            item_report["source_path_sha256"] = serde_json::json!(f
+                .path
+                .as_ref()
+                .map(|path| format!("{:x}", Sha256::digest(path.as_bytes()))));
+        }
+        verified.push(item_report);
         if file.try_exists().map_err(|_| "invalid_folder")? {
             if disk(&file)? != destination || !file.is_file() {
                 return Err("unknown_disk");

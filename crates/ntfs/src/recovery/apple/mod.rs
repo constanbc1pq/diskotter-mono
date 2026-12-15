@@ -53,6 +53,8 @@ pub struct View {
     #[serde(skip)]
     records: Vec<Item>,
     #[serde(skip)]
+    parents: BTreeMap<u64, u64>,
+    #[serde(skip)]
     anchors: Vec<(u64, usize, [u8; 32])>,
 }
 struct Item {
@@ -114,6 +116,7 @@ impl View {
             withheld: 0,
             limited: false,
             records: vec![],
+            parents: BTreeMap::new(),
             anchors: vec![],
             risks: BTreeMap::new(),
             shared: 0,
@@ -210,21 +213,21 @@ impl View {
         let mut remaining = MAX_HASH;
         for item in &self.records {
             if let Some(dir) = scope {
-                // Paths were reconstructed solely from this tree's unambiguous directory IDs.
-                if item.parent != dir.id {
-                    if !recursive {
-                        continue;
+                // Resolve the complete chain in this transaction by object ID.
+                let mut id = item.parent;
+                if recursive {
+                    for _ in 0..128 {
+                        if id == dir.id || id == 2 {
+                            break;
+                        }
+                        let Some(next) = self.parents.get(&id) else {
+                            break;
+                        };
+                        id = *next;
                     }
-                    let Some(parent) = self.folders.iter().find(|d| d.id == item.parent) else {
-                        continue;
-                    };
-                    if !parent
-                        .path
-                        .strip_prefix(&dir.path)
-                        .is_some_and(|t| t.starts_with('/'))
-                    {
-                        continue;
-                    }
+                }
+                if id != dir.id {
+                    continue;
                 }
             }
             if output.candidates.len() >= 20000 {
