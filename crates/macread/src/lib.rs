@@ -9,6 +9,7 @@ use std::{
 };
 type Result<T> = std::result::Result<T, &'static str>;
 extern "C" {
+    fn otter_prefers_chinese() -> i32;
     fn otter_arrivals() -> u64;
     fn otter_epoch() -> u64;
     fn otter_info(name: *const c_char, bytes: *mut u8, size: usize) -> i32;
@@ -16,6 +17,10 @@ extern "C" {
     fn otter_open(name: *const c_char, id: u64, size: u64) -> *mut c_void;
     fn otter_read(handle: *mut c_void, offset: u64, len: u32, b: *mut u8) -> i32;
     fn otter_close(handle: *mut c_void);
+}
+/// Only a language flag crosses the native boundary. This does not start the disk observer.
+pub fn prefers_chinese() -> bool {
+    unsafe { otter_prefers_chinese() != 0 }
 }
 pub fn arrivals() -> u64 {
     unsafe { otter_arrivals() }

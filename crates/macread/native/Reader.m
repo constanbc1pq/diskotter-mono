@@ -151,6 +151,12 @@ int main(void){
 @implementation OtterClient
 -(void)dealloc{[_connection invalidate];}
 @end
+int otter_prefers_chinese(void){
+ @autoreleasepool{
+    NSString *primary=NSLocale.preferredLanguages.firstObject.lowercaseString;
+    return [primary isEqualToString:@"zh"]||[primary hasPrefix:@"zh-"];
+ }
+}
 int otter_registration(int action){
  @autoreleasepool{
   if(@available(macOS 13.0,*)){

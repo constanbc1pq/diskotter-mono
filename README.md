@@ -26,6 +26,8 @@ Candidate previews include up to 16 source ranges in copy order when available, 
 
 ## Mac recovery preview
 
+Select **简体中文** or **English** in the top right. DiskOtter remembers your choice on this Mac and updates the workspace in place. See the [Mac bilingual copy guide](docs/mac-language.md).
+
 On Apple Silicon, open **Disks & folders** to select a raw image, an eligible external device, a partition, a volume or a Finder folder. Choose the volume and historical view before scanning. Subfolders are included by default. Existing APFS snapshots, residual checkpoints and anonymous searches have separate results. Open **Backup copies** for authorized plaintext folders.
 
 Raw device access needs existing read permission or the separately signed reader. The local preview has no privileged service. There is no live startup-disk raw mode. Use another physical disk for output. Keep the original disconnected when working from an image, since only the storage hosting that image is identifiable. See [Mac limits and release controls](docs/mac.md). Hardware acceptance is pending.

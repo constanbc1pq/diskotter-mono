@@ -1,84 +1,86 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>DiskOtter · Read-only workspace</title><link rel="stylesheet" href="main.css"></head>
-<body><header><strong>DiskOtter</strong><span>Local workspace &nbsp; / &nbsp; Read only</span></header>
-<main><aside><div id="mac-nav" hidden><small>MAC RECOVERY</small><button data-mode="apple">Disks &amp; folders</button><button data-mode="logical">Backup copies</button><button data-mode="anonymous">Deep search</button><button data-mode="research">Lost APFS volumes</button></div><small>INPUT TYPE</small>
-<button data-mode="video" aria-pressed="true">Video copy</button><button data-mode="card">Cards &amp; imaging</button>
-<button data-mode="fragments">Video fragments</button><small>NTFS RECOVERY</small><button data-mode="folder">Scan a folder</button><button data-mode="deleted">Deleted files</button><button data-mode="formatted">Quick format</button>
-<p>For unstable drives, stop repeated reads. Work on a separate image or copy.</p><small>WORKSPACE</small><button id="open-task">Resume a task</button><details><summary>Support &amp; version</summary><p id="version"></p><p>Keep your source safe. Include only the error code and order number in support requests. Never send your files or task folder.</p><p id="support"></p></details></aside>
-<section><small>DISKOTTER &nbsp; / &nbsp; DIAGNOSTICS</small><h1 id="heading">Check a video copy</h1>
+<title data-i18n="window.title"></title><link rel="stylesheet" href="main.css"></head>
+<body><header><strong>DiskOtter</strong><div class="header-controls"><span data-i18n="header.access"></span><div id="languages" role="group" data-aria-label="language.label" hidden>
+<button type="button" lang="zh-CN" data-language="zh-CN" aria-pressed="false">简体中文</button>
+<button type="button" lang="en" data-language="en" aria-pressed="true">English</button>
+</div></div></header>
+<p id="language-notice" role="status" hidden></p>
+<main><aside><div id="mac-nav" hidden><small data-i18n="nav.mac"></small><button data-mode="apple" data-i18n="nav.apple"></button><button data-mode="logical" data-i18n="nav.logical"></button><button data-mode="anonymous" data-i18n="nav.anonymous"></button><button data-mode="research" data-i18n="nav.research"></button></div><small data-i18n="nav.input"></small>
+<button data-mode="video" aria-pressed="true" data-i18n="nav.video"></button><button data-mode="card" data-i18n="nav.card"></button>
+<button data-mode="fragments" data-i18n="nav.fragments"></button><small data-i18n="nav.ntfs"></small><button data-mode="folder" data-i18n="nav.folder"></button><button data-mode="deleted" data-i18n="nav.deleted"></button><button data-mode="formatted" data-i18n="nav.formatted"></button>
+<p data-i18n="nav.caution"></p><small data-i18n="nav.workspace"></small><button id="open-task" data-i18n="nav.resume"></button><details><summary data-i18n="nav.support"></summary><p id="version"></p><p data-i18n="nav.privacy"></p><p id="support"></p></details></aside>
+<section><small data-i18n="header.diagnostics"></small><h1 id="heading" data-i18n="video.title"></h1>
 <p id="help"></p>
-<details id="mac-help" hidden><summary>Before scanning · 先看恢复路径</summary>
-<p>Check Trash and Put Back first. After emptying Trash or direct deletion, stop new writes. Check Time Machine or an existing snapshot. For Desktop, Documents and Downloads on the startup disk use a readable backup folder. Live startup disk scanning is disabled.</p>
-<p>先查废纸篓。已清空或直接删除时，暂停新写入并查看已有快照或 Time Machine。桌面、文稿及下载目录常在启动盘上，请从可读备份另存，在线启动盘禁止原始扫描。</p>
-<p>Check iCloud Recently Deleted for cloud files. Local placeholders are skipped. Unlock encrypted data in macOS first, then select readable files under Backup copies. Never enter a key here. Stop on noise, disconnects or read errors.</p>
-<p>云文件先查 iCloud 最近删除。本地占位文件会跳过。加密盘请先用系统解锁，再选 Backup copies。勿向本软件提供密钥。异响、反复掉线或读错时立即停止。</p>
+<details id="mac-help" hidden><summary data-i18n="help.before"></summary>
+<p data-i18n="help.trash"></p>
+<p data-i18n="help.cloud"></p>
 </details>
-<p id="instructions" hidden></p><div class="box"><div id="status" role="status">Ready</div><progress hidden id="progress" max="100"></progress>
+<p id="instructions" hidden></p><div class="box"><div id="status" role="status" data-i18n="ready"></div><progress hidden id="progress" max="100"></progress>
 <div id="source" hidden></div>
-<div id="report"></div><button id="open-image" hidden>Open the verified image</button>
+<div id="report"></div><button id="open-image" hidden data-i18n="image.openVerified"></button>
 <div id="mac-panel" hidden>
 <div id="mac-devices">
-<div class="m-line"><button class="primary" id="mac-finder">Choose Finder folder</button><button id="mac-list">Refresh disks</button></div>
-<label for="mac-drive">External disk, partition or APFS volume</label>
+<div class="m-line"><button class="primary" id="mac-finder" data-i18n="mac.finder"></button><button id="mac-list" data-i18n="mac.refresh"></button></div>
+<label for="mac-drive" data-i18n="mac.drive"></label>
 <select id="mac-drive"></select>
-<div class="m-line"><button id="mac-open">Read volumes</button><label><input id="mac-image" type="checkbox"> Create or resume a full image</label></div>
-<details><summary>Read-only service · 只读权限</summary><p>Use the signed reader only when ordinary access fails. In an unsigned preview, use a readable image if macOS denies access. Do not disable system protection.</p>
-<button id="mac-check">Status</button><button id="mac-install">Enable</button><button id="mac-remove">Revoke</button><p id="mac-service" role="status"></p></details>
+<div class="m-line"><button id="mac-open" data-i18n="mac.open"></button><label><input id="mac-image" type="checkbox"> <span data-i18n="mac.image"></span> </label></div>
+<details><summary data-i18n="mac.service"></summary><p data-i18n="mac.serviceHelp"></p>
+<button id="mac-check" data-i18n="mac.status"></button><button id="mac-install" data-i18n="mac.enable"></button><button id="mac-remove" data-i18n="mac.revoke"></button><p id="mac-service" role="status"></p></details>
 </div>
 <div id="mac-scope" hidden>
-<label for="mac-view">Volume and version · 卷与历史版本</label><select id="mac-view"></select>
+<label for="mac-view" data-i18n="mac.view"></label><select id="mac-view"></select>
 <p id="mac-risk"></p>
-<label for="mac-query">Original or deleted folder · 原目录或已删除目录</label>
-<input type="search" id="mac-query" placeholder="Find by path" autocomplete="off">
-<select id="mac-dir" aria-label="Folder scope"></select>
-<label class="include"><input id="mac-recursive" type="checkbox" checked> Include subfolders · 包含子目录</label>
-<label id="mac-quick" hidden><input type="checkbox" id="mac-format"> NTFS quick format · earlier layouts only</label>
-<button class="primary" id="mac-search">Scan this selection</button></div>
-<label id="mac-copy" hidden><input id="mac-deep" type="checkbox" checked> Include subfolders · 包含子目录</label>
-<button id="mac-change" hidden>Change version or folder</button>
-<button id="mac-close" hidden>End access</button></div>
+<label for="mac-query" data-i18n="mac.original"></label>
+<input type="search" id="mac-query" data-placeholder="mac.path" autocomplete="off">
+<select id="mac-dir" data-aria-label="mac.scope"></select>
+<label class="include"><input id="mac-recursive" type="checkbox" checked> <span data-i18n="scope.include"></span> </label>
+<label id="mac-quick" hidden><input type="checkbox" id="mac-format"> <span data-i18n="mac.quick"></span> </label>
+<button class="primary" id="mac-search" data-i18n="mac.search"></button></div>
+<label id="mac-copy" hidden><input id="mac-deep" type="checkbox" checked> <span data-i18n="scope.include"></span> </label>
+<button id="mac-change" hidden data-i18n="mac.change"></button>
+<button id="mac-close" hidden data-i18n="mac.close"></button></div>
 <div id="drives" hidden>
-<label id="disk-label" for="disk">Physical disk or partition</label>
-<select id="disk"><option value="">Refresh to find eligible drives</option></select>
-<p id="disk-note">Only healthy non-system disks are available. Pause writes to the source. Confirm the disk number in the read-only access dialog.</p>
-<button id="scan-disk" class="primary" disabled>Scan selected disk</button>
-<button id="refresh-disks">Refresh disks</button>
+<label id="disk-label" for="disk" data-i18n="disk.drive"></label>
+<select id="disk"><option value="" data-i18n="disk.refresh"></option></select>
+<p id="disk-note" data-i18n="disk.note"></p>
+<button id="scan-disk" class="primary" disabled data-i18n="disk.scan"></button>
+<button id="refresh-disks" data-i18n="mac.refresh"></button>
 </div>
 <div id="scope-panel" hidden>
-<label id="scope-label" for="folder-query">Folder in this image</label>
-<input id="folder-query" type="search" placeholder="Find a folder by name" autocomplete="off">
-<select id="scope-folder" size="5" aria-label="Select a folder"></select>
-<div id="more-folders" hidden><button id="dirs-back">Previous</button><span id="dirs-page"></span><button id="dirs-next">Next</button></div>
-<label class="include"><input type="checkbox" id="recursive" checked> Include subfolders</label>
+<label id="scope-label" for="folder-query" data-i18n="scope.label"></label>
+<input id="folder-query" type="search" data-placeholder="scope.query" autocomplete="off">
+<select id="scope-folder" size="5" data-aria-label="scope.select"></select>
+<div id="more-folders" hidden><button id="dirs-back" data-i18n="prev"></button><span id="dirs-page"></span><button id="dirs-next" data-i18n="next"></button></div>
+<label class="include"><input type="checkbox" id="recursive" checked> <span data-i18n="scope.include"></span> </label>
 <p id="scope-hint" aria-live="polite"></p>
-<button class="primary" id="scan-scope" disabled>Scan selected folder</button>
+<button class="primary" id="scan-scope" disabled data-i18n="scope.scan"></button>
 </div>
-<button id="rescope" hidden>Change folder or depth</button><button class="primary" id="choose" disabled>Choose file</button>
-<button id="choose-local" hidden>Choose Windows folder</button>
-<button id="cancel" hidden>Cancel</button></div>
+<button id="rescope" hidden data-i18n="scope.change"></button><button class="primary" id="choose" disabled data-i18n="choose"></button>
+<button id="choose-local" hidden data-i18n="scope.windows"></button>
+<button id="cancel" hidden data-i18n="cancel"></button></div>
 <div class="box" id="files" hidden>
-<label>Record set <select id="layout"></select></label>
-<div class="filters"><input type="search" placeholder="Search by file or folder" id="filter" aria-label="Search candidates"><select aria-label="File size" id="size-filter"><option value="">All sizes</option><option value="s">Under 1 MiB</option><option value="m">1 to 100 MiB</option><option value="l">100 MiB and up</option></select>
+<label> <span data-i18n="results.layout"></span> <select id="layout"></select></label>
+<div class="filters"><input type="search" data-placeholder="results.find" id="filter" data-aria-label="results.search"><select data-aria-label="results.size" id="size-filter"><option value="" data-i18n="size.all"></option><option value="s" data-i18n="size.small"></option><option value="m" data-i18n="size.medium"></option><option value="l" data-i18n="size.large"></option></select>
 </div>
-<details id="browse"><summary id="chosen-folder">All folders</summary>
-<input type="search" id="directory-search" placeholder="Filter folders" aria-label="Filter folders">
-<div id="folder" tabindex="0" role="listbox" aria-label="Folder"></div></details>
-<div class="filters"><select id="category" aria-label="File type"><option value="">All types</option><option value="video">Video</option><option value="proxy">Possible proxies</option><option value="photo">Photos</option><option value="document">Documents</option><option value="other">Other</option></select><select id="origin" aria-label="Recovery method"></select></div>
-<label id="package-toggle" hidden><input type="checkbox" id="expand-packages"> Show individual package files · 展开文件包</label>
-<div class="toolbar"><label><input type="checkbox" id="all"> Select page</label><span id="count"></span><button id="clear-picks">Clear selection</button></div>
+<details id="browse"><summary id="chosen-folder" data-i18n="folders.all"></summary>
+<input type="search" id="directory-search" data-placeholder="folders.filter" data-aria-label="folders.filter">
+<div id="folder" tabindex="0" role="listbox" data-aria-label="folders.name"></div></details>
+<div class="filters"><select id="category" data-aria-label="results.type"><option value="" data-i18n="type.all"></option><option value="video" data-i18n="type.video"></option><option value="proxy" data-i18n="type.proxy"></option><option value="photo" data-i18n="type.photo"></option><option value="document" data-i18n="type.doc"></option><option value="other" data-i18n="type.other"></option></select><select id="origin" data-aria-label="results.origin"></select></div>
+<label id="package-toggle" hidden><input type="checkbox" id="expand-packages"> <span data-i18n="results.expand"></span> </label>
+<div class="toolbar"><label><input type="checkbox" id="all"> <span data-i18n="results.selectPage"></span> </label><span id="count"></span><button id="clear-picks" data-i18n="results.clear"></button></div>
 <div id="rows"></div>
-<div id="pager" hidden><button id="back">Previous</button> <span id="page-info"></span> <button id="next">Next</button></div>
+<div id="pager" hidden><button id="back" data-i18n="prev"></button> <span id="page-info"></span> <button id="next" data-i18n="next"></button></div>
 <div id="trace" hidden></div>
-<div id="visual" hidden><div id="media"></div><div id="seek" hidden><button data-at="0.05">Start</button><button data-at="0.5">Middle</button><button data-at="0.95">End</button><span id="joins"></span></div><p id="visual-msg"></p></div>
+<div id="visual" hidden><div id="media"></div><div id="seek" hidden><button data-at="0.05" data-i18n="preview.start"></button><button data-at="0.5" data-i18n="preview.middle"></button><button data-at="0.95" data-i18n="preview.end"></button><span id="joins"></span></div><p id="visual-msg"></p></div>
 <pre id="preview" hidden></pre>
 <div id="validation" hidden></div>
-<button data-action="check">Check &amp; save task</button><button hidden id="resume">Load previous selection</button><button class="primary" id="save" disabled>Save selected copies</button>
-<details id="license" hidden><summary>Task authorization</summary>
-<p>Choose the same task directory each time. Online actions send only random task and order IDs. Opening the checkout link in your browser is optional. Authorization and verified export are separate steps.</p>
-<button data-action="begin">Open test checkout</button><button data-action="cancel">Cancel pending order</button>
-<button data-action="recover">Sync purchase or refund</button><button data-action="retry">Export with saved receipt</button>
-<button data-action="confirm">Share delivery confirmation</button>
-<textarea id="checkout" hidden readonly aria-label="Copy checkout URL"></textarea></details>
+<button data-action="check" data-i18n="task.check"></button><button hidden id="resume" data-i18n="task.restore"></button><button class="primary" id="save" disabled data-i18n="task.save"></button>
+<details id="license" hidden><summary data-i18n="order.title"></summary>
+<p data-i18n="order.privacy"></p>
+<button data-action="begin" data-i18n="order.begin"></button><button data-action="cancel" data-i18n="order.cancel"></button>
+<button data-action="recover" data-i18n="order.sync"></button><button data-action="retry" data-i18n="order.retry"></button>
+<button data-action="confirm" data-i18n="order.confirm"></button>
+<textarea id="checkout" hidden readonly data-aria-label="order.link"></textarea></details>
 <p role="status" id="resultMsg"></p></div>
-<p id="note">Use a complete image from a stable source. A matching read-back hash only confirms the copy matches the selected bytes. Original content and playback are unverified.</p></section></main>
-<script src="mac.js"></script><script src="main.js"></script></body></html>
+<p id="note" data-i18n="footer.note"></p></section></main>
+<script src="strings.js"></script><script src="i18n.js"></script><script src="mac.js"></script><script src="main.js"></script></body></html>

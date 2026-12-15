@@ -92,7 +92,18 @@ def build_preview(out,build,signed):
                   NSDocumentsFolderUsageDescription='Read a selected file or backup folder.',
                   NSDownloadsFolderUsageDescription='Read the selected local image or backup.',
                   NSDesktopFolderUsageDescription='Read a selected local copy.')
+        info.update(CFBundleDevelopmentRegion='en',CFBundleLocalizations=['en','zh-Hans'])
         (root/'Info.plist').write_bytes(plistlib.dumps(info))
+        # These prompts belong to macOS and follow its per-app language.
+        chinese=dict(NSRemovableVolumesUsageDescription='读取所选外接设备，并将已核验的副本保存到另一块磁盘。',
+                     NSDocumentsFolderUsageDescription='读取你选择的文件或备份文件夹。',
+                     NSDownloadsFolderUsageDescription='读取你选择的本地镜像或备份。',
+                     NSDesktopFolderUsageDescription='读取你选择的本地副本。')
+        for locale,labels in [('en',{k:info[k] for k in chinese}),('zh-Hans',chinese)]:
+            path=root/'Resources'/(locale+'.lproj')/'InfoPlist.strings'
+            path.parent.mkdir(parents=True,exist_ok=True)
+            path.write_bytes(plistlib.dumps(labels))
+            run('plutil','-lint',path)
         if signed:
             helper=reader(app)
             helper.parent.mkdir(parents=True)

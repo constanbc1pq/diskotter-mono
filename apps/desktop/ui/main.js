@@ -2,13 +2,14 @@
 const invoke=window.__TAURI__.core.invoke
 const el=id=>document.getElementById(id)
 const modes={
- fragments:['Reassemble video fragments','Experimental · Search the first 128 MiB of an image for AVC video with a surviving index. Gaps split recoverable video into separate silent H.264 excerpts starting at keyframes. A candidate can still contain damaged frames or unrelated audio.'],
- folder:['Scan a folder','Open an NTFS image, then choose the folder where the files were deleted. DiskOtter reads volume metadata first and checks file content only inside your selection.'],
- video:['Check a video copy','Choose an MP4 or MOV file. Check the index, dimensions and track positions with optional local decode verification.'],
- card:['Open a card image','Choose a sector-aligned IMG, DD or RAW file. Find live and deleted FAT32 or exFAT files. Other images get a read-through check.'],
- deleted:['Find deleted files','Select a complete NTFS image to look for released records and recycle bin pairs. Files with unconfirmed folders appear under Orphans.'],
- formatted:['Find a previous volume','Search the first 512 MiB of the NTFS partition for surviving file tables and contiguous JPEG or MP4 data in free space. Earlier layouts stay separate from the current folders.']
+ fragments:[tr('fragments.title'),tr('fragments.help')],
+ folder:[tr('nav.folder'),tr('folder.help')],
+ video:[tr('video.title'),tr('video.help')],
+ card:[tr('card.title'),tr('card.help')],
+ deleted:[tr('deleted.title'),tr('deleted.help')],
+ formatted:[tr('formatted.title'),tr('formatted.help')]
 }
+
 let mode='video',current=null,busy=false,localEnabled=false,liveFolder=false
 function controls(locked){
  busy=locked
@@ -39,77 +40,61 @@ function select(key){
  mode=key
  macSelect(key)
  el('drives').hidden=!localEnabled||!['deleted','formatted','card'].includes(key)
- el('disk').replaceChildren(new Option('Refresh to find eligible drives',''))
+ el('disk').replaceChildren(localOption(tr('disk.refresh'),''))
  el('scan-disk').disabled=true
- el('scan-disk').textContent=key==='card'?'Create or resume image':'Scan selected disk'
- el('disk-label').textContent=key==='card'?'USB or SD drive · full image':'Physical disk or partition'
- el('disk-note').textContent=key==='card'?'Imaging reads the entire device. Choose another disk with enough free space. To resume, select the same destination folder. Only verified images receive the IMG extension.':'Only healthy non-system drives are available. Pause writes to the source. Confirm the disk number in Windows.'
+ localText(el('scan-disk'),tr(key==='card'?'disk.resume':'disk.scan'))
+ localText(el('disk-label'),tr(key==='card'?'disk.usb':'disk.drive'))
+ localText(el('disk-note'),tr(key==='card'?'disk.imaging':'disk.healthy'))
  el('choose-local').hidden=mode!=='folder'||!localEnabled
  document.querySelectorAll('[data-mode]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.mode===key)))
- el('heading').textContent=modes[key][0]
- el('help').textContent=modes[key][1]
- if(key==='folder'&&localEnabled)el('help').textContent='Choose a folder on a non-system NTFS drive or open an image. Only verified matches can be previewed.'
- if(key==='deleted'&&localEnabled)el('help').textContent='Scan a physical drive, one NTFS partition or an image for deleted files. Choose Scan a folder to limit the search to a directory.'
- el('choose').textContent=key==='video'?'Choose video copy':'Open disk image'
- if(macModes[key])el('choose').textContent=macModes[key][2]
- el('report').textContent=''
- el('status').textContent='Ready'
+ localText(el('heading'),modes[key][0])
+ localText(el('help'),modes[key][1])
+ if(key==='folder'&&localEnabled)localText(el('help'),tr('disk.local'))
+ if(key==='deleted'&&localEnabled)localText(el('help'),tr('disk.search'))
+ localText(el('choose'),tr(key==='video'?'video.choose':'image.open'))
+ if(macModes[key])localText(el('choose'),macModes[key][2])
+ localText(el('report'),'')
+ localText(el('status'),tr('ready'))
 }
 document.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>select(b.dataset.mode))
 function render(out){
  if(out.kind==='search'){renderSearch(out);return}
  if(out.kind==='survey'){
-   el('status').textContent='Image read complete'
-   el('report').textContent='Header signature · '+out.signature+'\nBytes checked · '+out.covered+'\nUnread blocks · '+out.unknown_blocks+'\nFiles have not been searched or recovered.'
+   localText(el('status'),tr('source.complete'))
+   localText(el('report'),tr('source.report',term(out.signature),localNumber(out.covered),localNumber(out.unknown_blocks)))
  }else{
    const r=out.report
-   el('status').textContent=({structure_readable:'Index readable',suspicious:'Possible structural issue',unchecked:'Check inconclusive',unsupported:'Outside supported formats'})[r.checks.structure]
-   el('report').textContent=[r.findings[0].reason,'Read '+r.coverage.bytes_read+' of '+r.coverage.length+' bytes',...r.tracks.map(t=>[t.codec,t.dimensions?.join(' × '),Number(t.duration_ms)/1000+' s'].filter(Boolean).join(' · ')),out.decode?.status==='decoded'?'Decoded '+out.decode.frames+' frames · origin unverified':out.decode?.status==='not_verified'?'Decode failed or incomplete · keep the source':'Playback and origin remain unchecked.'].join('\n')
+   localText(el('status'),tr('structure.'+r.checks.structure))
+   localText(el('report'),joinText('\n',
+     tr('finding.'+r.findings[0].code),tr('video.read',localNumber(r.coverage.bytes_read),localNumber(r.coverage.length)),
+     ...r.tracks.map(t=>separated(t.codec,t.dimensions?.join(' × '),inline(localNumber(Number(t.duration_ms)/1000),' s'))),
+     out.decode?.status==='decoded'?tr('video.decoded',out.decode.frames):tr(out.decode?.status==='not_verified'?'video.decodeFailed':'video.unchecked')))
  }
 }
-const accessErrors={
- device_disabled:'This device model or bus is disabled. Use an existing verified image.',
- cannot_create:'Cannot create a file on this target. Choose a writable folder on another physical disk.',
- write_failed:'Write failed. Check the free space and reconnect the target. Completed copies will be rechecked.',
- invalid_batch:'This task does not match the scan, layout, depth or selection. Choose the original batch folder.',
- invalid_authorization:'Receipt mismatch. Keep the original task and contact support for review.',
- refunded:'Refund confirmed. This receipt cannot authorize another export.',
- order_review:'Order needs review. Use Sync before starting any other checkout.',
- not_delivered:'Finish an authorized export before sharing confirmation.',
- unpaid:'No local receipt yet. Sync the original order.',
- use_retry:'This task already has a receipt. Use Export with saved receipt.',
- checkout_disabled:'Checkout is unavailable. Previous receipts can be retried offline.',
- offline:'Cannot reach the merchant. Retry with a saved receipt or sync later.',
- ineligible:'Insufficient evidence, storage or approval for this batch. No order was created.',
- source_changed:'Source identity, contents or allocation changed. Scan again.',
-
- already_exists:'An image already exists. Choose another folder to start a new copy.',
- checkpoint_mismatch:'Source bytes differ from the saved prefix. The partial image was left untouched.',
- same_disk:'Choose a destination on another physical disk.',
- unknown_disk:'Cannot verify a direct physical disk for the destination.',
- no_space:'Not enough free space. Choose a different destination.',
- image_interrupted:'Read failed. Imaging paused at the first unreadable block. Assess the drive before retrying.',
- verify_failed:'Read-back verification failed. The partial image has not been promoted.',
- permission_cancelled:'Access cancelled. No disk was opened.',
- volume_unavailable:'Choose a healthy, unlocked, non-system disk. Check permissions or open an image.',
- reparse_point:'Choose a direct local folder without junctions or symbolic links.',
- select_subfolder:'Select a folder below the drive root, or scan the entire partition in Deleted files.',
- device_changed:'The source changed or disconnected. Refresh disks and verify the drive.',
- directory_changed:'This folder no longer matches its NTFS record. Choose it again.'
+function errorMessage(code,fallback,prefix='error'){
+ const key=prefix+'.'+code
+ if(Object.hasOwn(desktopCopy,key))return tr(key)
+ return Object.hasOwn(desktopCopy,'error.'+code)?tr('error.'+code):tr(fallback)
 }
+function imageReceipt(result){
+ if(!result)return ''
+ const warning=' · Final map update unavailable'
+ return result.endsWith(warning)?separated(result.slice(0,-warning.length),tr('mac.mapWarning')):result
+}
+
 el('disk').onchange=()=>{el('scan-disk').disabled=busy||!el('disk').value}
 el('refresh-disks').onclick=async()=>{
  if(busy)return
  discard()
  controls(true)
- el('report').textContent=''
- el('status').textContent='Looking for eligible disks…'
- el('disk').replaceChildren(new Option('Choose a physical disk or partition',''))
+ localText(el('report'),'')
+ localText(el('status'),tr('disk.looking'))
+ el('disk').replaceChildren(localOption(tr('disk.choose'),''))
  try{
    const list=await invoke('physical_disks',{imaging:mode==='card'})
    for(const row of list)el('disk').add(new Option(row.label,row.id))
-   el('status').textContent=list.length?'Choose a source':'No eligible drive found. You can still open an image.'
- }catch(e){el('status').textContent=accessErrors[e]||'Disk discovery failed. Open an image instead.'}
+   localText(el('status'),tr(list.length?'source.choose':'disk.empty'))
+ }catch(e){localText(el('status'),errorMessage(e,'disk.failed'))}
  finally{controls(false)}
 }
 el('scan-disk').onclick=()=>{if(el('disk').value)run(false,el('disk').value)}
@@ -118,28 +103,28 @@ async function run(local=false,diskId=null){
  discard()
  controls(true)
  let timer,ticket
- el('report').textContent=''
- el('status').textContent='Choose an input'
+ localText(el('report'),'')
+ localText(el('status'),tr('source.pick'))
  try{
    if(diskId){
-     el('status').textContent='Confirm read-only access in Windows…'
-     el('disk').replaceChildren(new Option('Refresh to find eligible drives',''))
+     localText(el('status'),tr('disk.confirm'))
+     el('disk').replaceChildren(localOption(tr('disk.refresh'),''))
    }
    ticket=diskId?await invoke('choose_disk',{id:diskId,mode:mode==='card'?'imaging':mode}):local?await invoke('choose_local_folder'):await invoke('choose',{mode})
    liveFolder=local
-   if(!ticket){el('status').textContent='Ready';return}
+   if(!ticket){localText(el('status'),tr('ready'));return}
    current=ticket
-   el('source').textContent=ticket.source_label+' · '+Number(ticket.length).toLocaleString()+' bytes'
+   localText(el('source'),tr('source.size',localEnabled&&(diskId||local)?ticket.source_label:tr(mode==='video'?'nav.video':'mac.imageLabel'),localNumber(ticket.length)))
    el('source').hidden=false
    controls(true)
-   el('status').textContent=mode==='video'?'Checking index…':diskId?'Reading disk metadata…':'Reading image…'
+   localText(el('status'),tr(mode==='video'?'busy.index':diskId?'busy.metadata':'busy.image'))
    el('progress').hidden=false
    el('progress').removeAttribute('value')
    if(mode==='folder'){
-     el('status').textContent='Reading folder names…'
+     localText(el('status'),tr('busy.folders'))
      const names=await invoke('list_folders',{id:ticket.id})
      if(current!==ticket)return
-     if(!names.length){el('status').textContent='No verified folders found. Try Deleted files to look for orphans.';return}
+     if(!names.length){localText(el('status'),tr('scope.none'));return}
      dirs=names
      showScope()
      return
@@ -149,17 +134,17 @@ async function run(local=false,diskId=null){
      if(n!==null&&current===ticket){
        if(mode==='card'){
          el('progress').value=100*Number(n)/Number(ticket.length)
-         if(diskId&&Number(n)>0)el('status').textContent=n===ticket.length?'Reading back the image…':'Imaging · '+(Number(n)/1048576).toFixed(1)+' MiB read'
+         if(diskId&&Number(n)>0)localText(el('status'),n===ticket.length?tr('busy.verify'):tr('busy.imaging',localNumber(Number(n)/1048576,1)))
        }
-       else el('status').textContent='Scanning · '+(Number(n)/1048576).toFixed(1)+' MiB read'
+       else localText(el('status'),tr('busy.scanning',localNumber(Number(n)/1048576,1)))
      }
    },250)
    if(diskId&&mode==='card'){
-     el('status').textContent='Choose another disk · '+(Number(ticket.length)/1073741824).toFixed(2)+' GiB required'
+     localText(el('status'),tr('busy.space',localNumber(Number(ticket.length)/1073741824,2)))
      const receipt=await invoke('image_disk',{id:ticket.id})
      if(current===ticket){
-       el('status').textContent=receipt?'Image verified':'Imaging cancelled'
-       el('report').textContent=receipt||''
+       localText(el('status'),tr(receipt?'image.verified':'image.cancelled'))
+       localText(el('report'),imageReceipt(receipt))
        el('open-image').hidden=!receipt
        el('open-image').onclick=()=>{el('open-image').hidden=true;run()}
 
@@ -171,9 +156,9 @@ async function run(local=false,diskId=null){
  }catch(e){
    if(e==='image_interrupted'&&current===ticket){
      const checked=await invoke('progress',{id:ticket.id}).catch(()=>null)
-     if(current===ticket&&checked!==null)el('report').textContent='Unconfirmed range · bytes '+checked+' to '+ticket.length+' (exclusive). Read details are in the destination map.'
+     if(current===ticket&&checked!==null)localText(el('report'),tr('source.unverified',checked,ticket.length))
    }
-   if(!ticket||current===ticket)el('status').textContent=accessErrors[e]||(e==='ntfs_unavailable'?'A supported NTFS table could not be read. The image may be incomplete or outside current limits.':e==='raw_image_required'?'Select a sector-aligned IMG, DD or RAW image.':'Unable to read this input. Reopen a stable copy.')
+   if(!ticket||current===ticket)localText(el('status'),errorMessage(e,'source.unavailable'))
  }finally{
    clearInterval(timer)
    if(ticket&&!search&&!dirs.length)await invoke('close_job',{id:ticket.id}).catch(()=>{})
@@ -190,18 +175,20 @@ el('cancel').onclick=()=>{
  current=null
  el('cancel').hidden=true
  discard()
- el('status').textContent='Cancelled · previously saved copies remain on the destination.'
+ macCancelled=true
+ localText(el('status'),tr('cancelled'))
  invoke('close_job',{id}).catch(()=>{})
 }
 let prefs={},lastSelection=''
 async function boot(){
  prefs=await invoke('preferences')
- el('version').textContent='DiskOtter '+prefs.version+(prefs.preview?' · Free preview':' · Licensed export')
- el('support').textContent=[prefs.support,prefs.feedback].filter(v=>v?.startsWith('https://')).join(' · ')||'Support links are not configured in this build.'
+ await uiLanguage.init(prefs.mac,prefs.language)
+ localText(el('version'),tr(prefs.preview?'version.preview':'version.licensed',prefs.version))
+ localText(el('support'),[prefs.support,prefs.feedback].filter(v=>v?.startsWith('https://')).join(' · ')||tr('support.empty'))
  el('save').hidden=!prefs.preview
  el('license').hidden=!prefs.can_retry
  document.querySelector('[data-action="begin"]').hidden=!prefs.can_buy
- if(prefs.pilot)document.querySelector('[data-action="begin"]').textContent='Request pilot checkout'
+ if(prefs.pilot)localText(document.querySelector('[data-action="begin"]'),tr('order.pilot'))
 
  const smoke=await invoke('workspace_ready')
  localEnabled=await invoke('local_folder_enabled')
@@ -250,7 +237,7 @@ async function boot(){
    filterFolders()
    chooseFolder(1)
    if(visible.length!==1||visible[0]!==9999)return
-   el('directory-search').value='No verified'
+   el('directory-search').value=renderText(tr('folders.unknown'))
    filterFolders()
    chooseFolder(1)
    if(visible.length!==1||visible[0]!==10000)return
@@ -266,15 +253,15 @@ function discard(){
  dirs=[]
  matchingDirs=[]
  el('source').hidden=true
- el('source').textContent=''
+ localText(el('source'),'')
  liveFolder=false
  el('recursive').checked=true
  el('rescope').hidden=el('scope-panel').hidden=true
  el('scope-folder').replaceChildren()
- el('scope-hint').textContent=''
+ localText(el('scope-hint'),'')
  el('folder-query').value=''
  el('choose').classList.remove('secondary')
- if(mode==='folder')el('choose').textContent='Open disk image'
+ if(mode==='folder')localText(el('choose'),tr('image.open'))
  clearResults()
 }
 let objectURL
@@ -286,7 +273,7 @@ function clearMedia(){
  objectURL=null
  el('visual').hidden=true
  el('media').replaceChildren()
- el('visual-msg').textContent=''
+ localText(el('visual-msg'),'')
 }
 for(const btn of document.querySelectorAll('[data-at]'))btn.onclick=()=>{
  const v=el('media').querySelector('video')
@@ -299,8 +286,8 @@ function clearResults(){
  previewGeneration++
  el('files').hidden=true
  el('preview').hidden=true
- el('preview').textContent=''
- el('resultMsg').textContent=''
+ localText(el('preview'),'')
+ localText(el('resultMsg'),'')
  directories=[];matches=[];folderChoice='';el('browse').open=false
  for(const id of ['rows','folder','layout'])el(id).replaceChildren()
  el('filter').value=el('size-filter').value=''
@@ -311,14 +298,29 @@ const layoutIndex=()=>Number(el('layout').value)
 const files=()=>search.layouts[layoutIndex()].candidates
 function renderSearch(out){
  if(!out.layouts.length){
-   el('status').textContent=mode==='fragments'?'No unique reconstruction within this range':'No earlier file table found in the search window'
+   localText(el('status'),tr(mode==='fragments'?'results.noFragments':'results.noTable'))
    return
  }
  search=out
  el('resume').hidden=!out.export_enabled
  el('files').hidden=false
- if(macModes[mode])out.layouts.forEach((v,i)=>el('layout').add(new Option(macLabel+' · '+(i+1)+' · '+v.candidates.length+' files',String(i))))
- else out.layouts.forEach((v,i)=>el('layout').add(new Option((v.candidates[0]?.origin==='silent_avc_excerpt_unverified'?'Partial AVC · no audio or timeline':mode==='fragments'?'AVC · check individual results':mode==='card'?(i===0?'Current card files':'Possible older card layout '+i):v.candidates[0]?.origin==='anonymous_content'?'Anonymous · contiguous content':mode==='formatted'?'Earlier layout '+(i+1):mode==='folder'?'Selected folder':'Deleted records')+' · Partition @ '+v.volume_offset+' · '+v.cluster_bytes+' B clusters'+(mode==='card'||v.table_offset==='0'?'':' · MFT @ '+v.table_offset),String(i))))
+ out.layouts.forEach((v,i)=>{
+   let label
+   if(macModes[mode])label=tr('layout.mac',macLabel,i+1,localNumber(v.candidates.length))
+   else{
+     const origin=v.candidates[0]?.origin
+     const kind=origin==='silent_avc_excerpt_unverified'?tr('layout.silent'):
+       mode==='fragments'?tr('layout.fragments'):
+       mode==='card'?(i===0?tr('layout.card'):tr('layout.previous',i)):
+       origin==='anonymous_content'?tr('layout.anonymous'):
+       mode==='formatted'?tr('layout.earlier',i+1):
+       tr(mode==='folder'?'layout.scope':'layout.deleted')
+     label=separated(kind,tr('layout.partition',v.volume_offset,v.cluster_bytes),
+       mode==='card'||v.table_offset==='0'?'':tr('layout.mft',v.table_offset))
+   }
+   el('layout').add(localOption(label,String(i)))
+ })
+
  changeLayout()
 }
 function changeLayout(){
@@ -327,46 +329,50 @@ function changeLayout(){
  picked.clear()
  el('filter').value=el('size-filter').value=''
  el('preview').hidden=true
- el('resultMsg').textContent=search.export_enabled?'Choose up to 1,000 items. Save to another disk. Retry with the same selection and destination to verify and skip completed files.':'This build supports preview. Separate-disk export requires Windows or macOS.'
+ localText(el('resultMsg'),tr(search.export_enabled?'results.export':'results.previewOnly'))
  const layout=search.layouts[layoutIndex()]
  el('package-toggle').hidden=!macModes[mode]||!layout.candidates.some(f=>macPackage(f))
  el('expand-packages').checked=false
- el('status').textContent=layout.candidates.length+' candidates'
- const where=mode==='folder'?scopeDescription()+'\n':macModes[mode]?macSummary+'\n'+(search.metadata_read?'Index read · '+Number(search.metadata_read).toLocaleString()+' bytes\n':''):''
- el('report').textContent=where+(search.skipped_partitions?search.skipped_partitions+' partitions unread. ':'')+(layout.limited?'Partial results · scan limit reached. ':'')+layout.withheld+' records withheld due to conflicts, gaps or unsupported mappings.'
+ localText(el('status'),tr('results.count',localNumber(layout.candidates.length)))
+ const where=mode==='folder'?scopeDescription():macModes[mode]?macSummary:''
+ localText(el('report'),joinText('\n',where,
+   search.metadata_read?tr('mac.indexBytes',localNumber(search.metadata_read)):'',
+   search.skipped_partitions?tr('results.skipped',search.skipped_partitions):'',
+   layout.limited?tr('results.limited'):'',tr('results.withheld',localNumber(layout.withheld))))
+
  if(layout.excluded?.length){
    const details=document.createElement('details')
    const summary=document.createElement('summary'),list=document.createElement('ol')
-   summary.textContent=layout.excluded.length+' blocked mappings · first conflicting range per file'
+   localText(summary,tr('results.conflict',localNumber(layout.excluded.length)))
    for(const span of layout.excluded){
      const row=document.createElement('li')
-     row.textContent=(span.reason==='allocated_now'?'In use':'Allocation unknown')+' · '+span.start+' → '+span.end+' (exclusive)'
+     localText(row,tr('results.range',term(span.reason),span.start,span.end))
      list.append(row)
    }
    details.append(summary,list)
    el('report').append(details)
  }
- if(!layout.candidates.length&&mode==='folder')el('resultMsg').textContent='No verified matches in this scope. Change the folder or use Deleted files for an independent search including orphans.'
+ if(!layout.candidates.length&&mode==='folder')localText(el('resultMsg'),tr('results.empty'))
  el('category').value=''
- el('origin').replaceChildren(new Option('All recovery methods',''))
- for(const key of new Set(files().map(f=>f.origin)))el('origin').add(new Option(key.replaceAll('_',' '),key))
+ el('origin').replaceChildren(localOption(tr('results.methods'),''))
+ for(const key of new Set(files().map(f=>f.origin)))el('origin').add(localOption(term(key),key))
  directories=[...new Set(files().map(folderOf))].sort()
  resetFolders()
  refresh()
 }
 let directories=[],matches=[],folderChoice='',activeDir=0
 const directoryBox=el('folder'),dirHeight=30
-const dirLabel=name=>name==='?'?'No verified path':name||'All folders'
+const dirLabel=name=>name==='?'?tr('folders.unknown'):name||tr('folders.all')
 function resetFolders(){
  folderChoice=''
  el('browse').open=false
- el('chosen-folder').textContent=dirLabel('')
+ localText(el('chosen-folder'),dirLabel(''))
  el('directory-search').value=''
  filterFolders()
 }
 function filterFolders(){
  const q=el('directory-search').value.trim().toLowerCase()
- matches=['',...directories.filter(key=>dirLabel(key).toLowerCase().includes(q))]
+ matches=['',...directories.filter(key=>renderText(dirLabel(key)).toLowerCase().includes(q))]
  activeDir=q&&matches.length>1?1:0
  directoryBox.scrollTop=0
  paintFolders()
@@ -374,7 +380,7 @@ function filterFolders(){
 function chooseFolder(index){
  if(busy||!search||index>=matches.length)return
  folderChoice=matches[index]
- el('chosen-folder').textContent=dirLabel(folderChoice)
+ localText(el('chosen-folder'),dirLabel(folderChoice))
  el('browse').open=false
  el('chosen-folder').focus()
  refresh()
@@ -389,7 +395,8 @@ function paintFolders(){
  directoryBox.removeAttribute('aria-activedescendant')
  for(let i=start;i<end;i++){
    const key=matches[i],row=document.createElement('div')
-   row.textContent=row.title=dirLabel(key)
+   localText(row,dirLabel(key))
+   localAttr(row,'title',dirLabel(key))
    row.id='dir-'+i
    row.setAttribute('role','option')
    row.setAttribute('aria-selected',String(key===folderChoice))
@@ -432,7 +439,7 @@ function totals(){
  for(const node of document.querySelectorAll('[data-action]'))node.disabled=busy||!picked.size||picked.size>1000||!search?.export_enabled
 
  const bytes=[...picked].reduce((n,i)=>n+Number(files()[i].length),0)
- el('count').textContent=picked.size+' selected · '+(bytes/1048576).toFixed(2)+' MiB · '+visible.length+' shown'
+ localText(el('count'),tr('results.totals',localNumber(picked.size),localNumber(bytes/1048576,2),localNumber(visible.length)))
  el('clear-picks').disabled=busy||!picked.size
  el('all').indeterminate=visible.some(i=>picked.has(i))&&visible.some(i=>!picked.has(i))
  el('all').checked=visible.length>0&&visible.every(i=>picked.has(i))
@@ -486,7 +493,7 @@ function refresh(keep=false){
  const total=visible.length
  page=Math.max(0,Math.min(page,Math.ceil(total/perPage)-1))
  el('pager').hidden=total<=perPage
- el('page-info').textContent=(page+1)+' / '+Math.ceil(total/perPage)+' · '+total+' matches'
+ localText(el('page-info'),tr('results.page',page+1,Math.ceil(total/perPage),localNumber(total)))
  el('back').disabled=page===0
  el('next').disabled=(page+1)*perPage>=total
  visible=visible.slice(page*perPage,(page+1)*perPage)
@@ -497,29 +504,35 @@ function refresh(keep=false){
    const row=document.createElement('div'),check=document.createElement('input'),btn=document.createElement('button'),size=document.createElement('span')
    row.className='row'
    check.type='checkbox'
-   check.setAttribute('aria-label','Select '+file.name)
+   localAttr(check,'aria-label',tr('results.select',file.name))
    check.checked=picked.has(i)
    check.disabled=busy
    check.onchange=()=>{if(check.checked)picked.add(i);else picked.delete(i);totals()}
-   btn.textContent=(mode==='card'?(file.origin.includes('deleted')?'[Deleted] ':file.origin==='previous_card_layout_guess'?'[Historical guess] ':'[Live] '):'')+(file.path||((file.origin==='anonymous_content'?'No original name · ':'Orphan · ')+file.name))
-   if(mode==='fragments')btn.textContent=(file.samples?'[Silent excerpt] ':'[Reconstructed] ')+file.name
-   if(file.origin==='avc_decode_failed')btn.textContent='[Decode failed] '+file.name
-   if(file.origin==='avc_decoded_origin_unverified')btn.textContent='[Decoded] '+file.name
-   if(category(file)==='proxy')btn.textContent='[Possible proxy] '+btn.textContent
+   let caption=file.path||separated(tr(file.origin.startsWith('anonymous_')?'results.noName':'results.orphan'),file.name)
+   if(mode==='card'){
+     const method=file.origin.includes('deleted')?'results.deleted':file.origin==='previous_card_layout_guess'?'results.previous':'results.live'
+     caption=tr('results.tag',tr(method),caption)
+   }
+   if(mode==='fragments')caption=tr('results.tag',tr(file.samples?'results.excerpt':'results.rebuilt'),file.name)
+   if(file.origin==='avc_decode_failed')caption=tr('results.tag',tr('results.decodeFailed'),file.name)
+   if(file.origin==='avc_decoded_origin_unverified')caption=tr('results.tag',term('decoded'),file.name)
+   if(category(file)==='proxy')caption=tr('results.tag',tr('results.proxy'),caption)
+
    btn.disabled=busy
    btn.onclick=()=>preview(i)
-   size.textContent=Number(file.length).toLocaleString()+' B'
+   localText(size,inline(localNumber(file.length),' B'))
    if(packages.has(i)){
      const {name,indices}=packages.get(i)
-     btn.textContent='[Package] '+name+' · '+indices.length+' matching files · Expand'
+     caption=tr('results.package',name,localNumber(indices.length))
      btn.onclick=()=>{el('expand-packages').checked=true;el('expand-packages').onchange();el('filter').value=name+'/';refresh()}
      check.checked=indices.every(n=>picked.has(n))
      check.indeterminate=!check.checked&&indices.some(n=>picked.has(n))
-     check.setAttribute('aria-label','Select matching files in '+name)
+     localAttr(check,'aria-label',tr('results.packageSelect',name))
      check.onchange=()=>{for(const n of indices)if(check.checked)picked.add(n);else picked.delete(n);totals()}
-     size.textContent=indices.reduce((sum,n)=>sum+Number(files()[n].length),0).toLocaleString()+' B'
+     localText(size,inline(localNumber(indices.reduce((sum,n)=>sum+Number(files()[n].length),0)),' B'))
    }
-   if(file.apple&&!packages.has(i))btn.textContent='['+file.origin.replaceAll('_',' ')+'] '+btn.textContent
+   if(file.apple&&!packages.has(i))caption=tr('results.tag',term(file.origin),caption)
+   localText(btn,caption)
    row.append(check,btn,size)
    rows.append(row)
  }
@@ -534,25 +547,25 @@ function showEvidence(item,evidence,spans){
  trace.hidden=false
  const line=(tag,text)=>{
    const element=document.createElement(tag)
-   element.textContent=text
+   localText(element,text)
    trace.append(element)
    return element
  }
  line('b',file.path||file.name)
  if(file.apple){
    const a=file.apple
-   const when=t=>t&&Number.isFinite(new Date(Number(t)/1e6).getTime())?new Date(Number(t)/1e6).toLocaleString():'Unknown'
-   line('p',a.format+' · '+a.view+' · XID / revision '+a.xid+' · Record '+a.record)
-   line('p','Created '+when(a.created_unix_ns)+' · Modified '+when(a.modified_unix_ns))
-   line('p','Original dates go in the local report. Extended attributes are omitted. HFS resource forks are saved separately.')
+   line('p',tr('preview.metadata',a.format,term(a.view),a.xid,a.record))
+   line('p',tr('preview.dates',uiLanguage.date(a.created_unix_ns),uiLanguage.date(a.modified_unix_ns)))
+   line('p',tr('preview.attributes'))
+
  }
  if(file.profile){
-   line('p',file.profile.width+' × '+file.profile.height+(file.profile.possible_proxy?' · Possible proxy. Another indexed track has a larger frame size, similar timing and the same sample count. The two may be unrelated.':' · Original recording quality unknown.'))
+   line('p',separated(file.profile.width+' × '+file.profile.height,tr(file.profile.possible_proxy?'preview.proxy':'preview.quality')))
  }
  if(file.samples){
    const total=file.samples.total
    const windows=files().map((f,i)=>({f,i})).filter(({f})=>f.samples&&f.record_id===file.record_id&&f.samples.total===total)
-   const bar=line('canvas','Excerpt coverage in video sample order')
+   const bar=line('canvas',tr('preview.coverage'))
    bar.width=1200
    bar.height=16
    const ctx=bar.getContext('2d')
@@ -565,61 +578,64 @@ function showEvidence(item,evidence,spans){
      }
    }
    const covered=windows.reduce((sum,{f})=>sum+f.samples.count,0)
-   line('p',covered+' of '+total+' indexed video samples mapped. Dark green shows this selection. Gray indicates missing or skipped samples. No sound or original timestamps. Playback unverified.')
+   line('p',tr('preview.samples',localNumber(covered),localNumber(total)))
    for(const {f,i} of windows){
      const first=f.samples.first
-     const btn=line('button','Samples '+(first+1)+'–'+(first+f.samples.count))
+     const btn=line('button',tr('preview.segment',first+1,first+f.samples.count))
      btn.setAttribute('aria-pressed',String(i===item))
      btn.disabled=busy
    btn.onclick=()=>preview(i)
    }
  }else if(evidence.tracks.length){
    for(const t of evidence.tracks){
-     line('p',t.kind+' · '+t.codec+' · '+t.samples.toLocaleString()+' samples · '+(Number(t.duration_ms)/1000).toFixed(2)+' s')
+     line('p',tr('preview.track',term(t.kind),t.codec,localNumber(t.samples),localNumber(Number(t.duration_ms)/1000,2)))
    }
-   if(mode==='fragments')line('p',file.origin==='avc_decode_failed'?'Decode failed. Treat this candidate as damaged.':'The index cannot confirm the origin of the picture or sound.')
+   if(mode==='fragments')line('p',tr(file.origin==='avc_decode_failed'?'preview.damaged':'preview.origin'))
  }else if(file.origin==='recycle_pair'){
-   line('p','Original location from a Recycle Bin record. The earlier folder identity cannot be verified.')
+   line('p',tr('preview.recycle'))
  }else if(!file.path){
-   line('p','The original folder is unknown.')
+   line('p',tr('preview.noFolder'))
  }
  if(spans?.[0]){
    const [count,list]=spans
    const details=line('details',''),summary=document.createElement('summary'),ol=document.createElement('ol')
-   summary.textContent=count+' source range'+(count===1?'':'s')+' in copy order · bytes, end excluded'+(count>list.length?' · first '+list.length:'')
+   localText(summary,separated(tr('preview.ranges',localNumber(count)),count>list.length?tr('preview.firstRanges',list.length):''))
    for(const [start,stop] of list){
      const li=document.createElement('li')
      li.textContent=start+' → '+stop
      ol.append(li)
    }
    details.append(summary,ol)
- }else if(!file.samples)line('p','Stored in the file record.')
+ }else if(!file.samples)line('p',tr('preview.inline'))
 }
 async function preview(item){
  if(!current||busy)return
  const g=++previewGeneration
  clearMedia()
  el('preview').hidden=false
- el('preview').textContent='Reading selected file…'
+ localText(el('preview'),tr('preview.read'))
  const f=files()[item]
  const reply=await invoke('preview',{id:current.id,layout:layoutIndex(),item}).catch(()=>null)
  if(g!==previewGeneration)return
  el('preview').hidden=false
  const data=reply?.bytes
- if(!data){el('preview').textContent='Preview unavailable';return}
+ if(!data){localText(el('preview'),tr('preview.unavailable'));return}
  const text=new TextDecoder().decode(Uint8Array.from(data)).replace(/[\x00-\x08\x0b-\x1f\x7f]/g,'·')
  const hex=data.slice(0,32).map(b=>b.toString(16).padStart(2,'0')).join(' ')
  const evidence=reply.evidence
  showEvidence(item,evidence,reply.spans)
- const detail=[evidence.format,evidence.result.replaceAll('_',' '),evidence.detail?.replaceAll('_',' '),evidence.dimensions?.join(' × '),evidence.thumbnail?'Embedded image present':'',...evidence.tracks.map(t=>t.codec+' '+(Number(t.duration_ms)/1000).toFixed(2)+' s')].filter(Boolean).join(' · ')
- el('preview').textContent=detail+'\n'+f.origin.replaceAll('_',' ')+' · record '+f.record_id+'\nSHA-256 '+f.sha256+'\n\nFirst '+data.length+' bytes\n'+text+'\n\nHex header\n'+hex
+ const detail=separated(evidence.format==='unknown'?term('unknown'):evidence.format,term(evidence.result),
+   term(evidence.detail),evidence.dimensions?.join(' × '),evidence.thumbnail?tr('preview.thumbnail'):'',
+   ...evidence.tracks.map(t=>inline(t.codec,' ',localNumber(Number(t.duration_ms)/1000,2),' s')))
+ localText(el('preview'),tr('preview.text',detail,term(f.origin),f.apple?.record??f.record_id,f.sha256,data.length,text,hex))
+
  if(!['image_decoded','index_checked'].includes(evidence.result)||!current)return
  el('visual').hidden=false
  const msg=el('visual-msg')
- if(Number(f.length)>16777216){msg.textContent='Media preview is limited to 16 MiB. Review a separate copy for larger files.';return}
+ if(Number(f.length)>16777216){localText(msg,tr('preview.limit'));return}
  const payload=await invoke('preview_media',{id:current.id,layout:layoutIndex(),item}).catch(()=>null)
  if(g!==previewGeneration)return
- if(!payload){msg.textContent='The bytes could not be verified. Reopen the source.';return}
+ if(!payload){localText(msg,tr('preview.failed'));return}
  const photo=evidence.result==='image_decoded'
  const media=document.createElement(photo?'img':'video')
  media.oncontextmenu=e=>e.preventDefault()
@@ -630,20 +646,20 @@ async function preview(item){
    for(const [start,end] of reply.spans[1].slice(0,-1)){
      position+=Number(BigInt(end)-BigInt(start))
      const btn=document.createElement('button'),at=position/Number(f.length)
-     btn.textContent='Near join '+Math.round(at*100)+'%'
-     btn.title='Approximate position by byte offset. Inspect both sides of the join.'
+     localText(btn,tr('preview.join',Math.round(at*100)))
+     localAttr(btn,'title',tr('preview.joinHint'))
      btn.onclick=()=>{if(Number.isFinite(media.duration))media.currentTime=Math.max(0,at*media.duration-1)}
      el('joins').append(btn)
    }
    media.muted=true
    media.preload='metadata'
- }else media.alt='Selected JPEG preview'
- media.onerror=()=>{if(g===previewGeneration)msg.textContent='Unable to display the copy. The decoder may be unavailable.'}
+ }else localAttr(media,'alt',tr('preview.photo'))
+ media.onerror=()=>{if(g===previewGeneration)localText(msg,tr('preview.decoder'))}
  objectURL=URL.createObjectURL(new Blob([payload],{type:photo?'image/jpeg':'video/mp4'}))
  media.src=objectURL
  el('media').replaceChildren(media)
  el('seek').hidden=photo
- msg.textContent=photo?'JPEG decoded from the selected bytes.':'Check several points. Playback alone cannot verify the original clip.'
+ localText(msg,tr(photo?'preview.image':'preview.points'))
 }
 el('size-filter').onchange=el('origin').onchange=el('category').onchange=refresh
 el('filter').oninput=refresh
@@ -662,10 +678,10 @@ el('open-task').onclick=async()=>{
    select(hint.mode)
    el('mac-recursive').checked=el('mac-deep').checked=hint.recursive!==false
    el('recursive').checked=hint.recursive!==false
-   const scope=hint.recursive!=null?(hint.recursive?' including subfolders':' without subfolders'):''
-   el('instructions').textContent='Rescan the same '+hint.input+scope+'. Choose record set '+(hint.layout+1)+' and Load previous selection from this batch. DiskOtter will recheck all '+hint.count+' selections.'
+   const scope=hint.recursive==null?'':tr(hint.recursive?'scope.recursive':'scope.direct')
+   localText(el('instructions'),tr('task.instruction',separated(term(hint.input),scope),hint.layout+1,hint.count))
    el('instructions').hidden=false
- }catch{el('status').textContent='Choose a task folder containing scan.json. For older batches, rescan and use Load previous selection.'}
+ }catch{localText(el('status'),tr('task.invalid'))}
  finally{controls(false);if(search)totals()}
 }
 for(const btn of document.querySelectorAll('[data-action]'))btn.onclick=async()=>{
@@ -673,11 +689,11 @@ for(const btn of document.querySelectorAll('[data-action]'))btn.onclick=async()=
  const id=current.id,action=btn.dataset.action,msg=el('resultMsg'),box=el('validation')
  controls(true)
  el('checkout').hidden=true
- msg.textContent=action==='check'?'Choose another physical disk. Checking each item and saving the task…':'Choose the original saved task…'
+ localText(msg,tr(action==='check'?'task.checking':'task.select'))
  try{
    const result=await invoke('batch_action',{id,action,layout:layoutIndex(),items:[...picked]})
    if(current?.id!==id)return
-   if(!result){msg.textContent='Cancelled.';return}
+   if(!result){localText(msg,tr('task.cancelled'));return}
    if(result.state==='Checked'){
      box.hidden=false
      const list=document.createElement('ol'),title=document.createElement('b')
@@ -685,16 +701,18 @@ for(const btn of document.querySelectorAll('[data-action]'))btn.onclick=async()=
      box.replaceChildren(title,list)
      for(const row of result.rows){
        const li=document.createElement('li')
-       li.textContent=[files()[row.item].name,row.matched?'Hash matched':'Read or hash failed',row.result.replaceAll('_',' '),row.detail?.replaceAll('_',' '),row.thumbnail?'Embedded image':'',row.decode?.status].filter(Boolean).join(' · ')
+       localText(li,separated(files()[row.item].name,tr(row.matched?'task.matched':'task.failed'),term(row.result),term(row.detail),row.thumbnail?tr('task.thumbnail'):'',term(row.decode?.status)))
        list.append(li)
      }
-     msg.textContent='Task saved. '+(Number(result.bytes)/1048576).toFixed(2)+' MiB selected · '+(Number(result.space)/1048576).toFixed(0)+' MiB free. '+(!result.enough?'Choose a larger target. ':result.eligible?'Eligible for test checkout. ':'No purchase available. ')+'A hash match verifies only the selected bytes.'
+     localText(msg,tr('task.saved',localNumber(Number(result.bytes)/1048576,2),localNumber(Number(result.space)/1048576,0),tr(!result.enough?'task.space':result.eligible?'task.eligible':'task.unavailable')))
    }else{
-     const labels={Paid:'Authorized. Export separately with the receipt.',Pending:'Pending. Sync after checkout.',Failed:'Payment failed. Contact support for review.',Cancelled:'Order cancelled.',Refunded:'Refund confirmed. Receipt disabled.',Saved:'Verified copies saved. Confirmation is optional.'}
-     msg.textContent=(result.delivered?'Delivery confirmation recorded. ':labels[result.state]||result.state)+' · Order '+result.order
-     if(result.checkout){el('checkout').hidden=false;el('checkout').value=result.checkout;el('checkout').select();msg.textContent+=' · Copy this Stripe link to your browser.'}
+     const key='order.'+result.state
+     const state=result.delivered?tr('order.delivered'):Object.hasOwn(desktopCopy,key)?tr(key):result.state
+     localText(msg,separated(state,tr('order.number',result.order),result.checkout?tr('order.checkout'):''))
+     if(result.checkout){el('checkout').hidden=false;el('checkout').value=result.checkout;el('checkout').select()}
+
    }
- }catch(e){if(current?.id===id)msg.textContent=(accessErrors[e]||'Stopped. Keep completed files and retry.')+(action==='retry'?' Use the original receipt. If retry fails, request support or a refund.':'')}
+ }catch(e){if(current?.id===id)localText(msg,joinText(' ',errorMessage(e,'order.stopped'),action==='retry'?tr('order.useReceipt'):''))}
  finally{controls(false);if(search)totals()}
 }
 el('resume').onclick=async()=>{
@@ -702,7 +720,7 @@ el('resume').onclick=async()=>{
  const ticket=current,layout=layoutIndex()
  controls(true)
  el('layout').disabled=true
- el('resultMsg').textContent='Choose a prior DiskOtter batch folder. The current scan will be compared before restoring selections.'
+ localText(el('resultMsg'),tr('task.previous'))
  try{
    const selection=await invoke('load_batch',{id:ticket.id,layout})
    if(current!==ticket)return
@@ -711,9 +729,9 @@ el('resume').onclick=async()=>{
      resetFolders()
      el('filter').value=el('category').value=el('origin').value=''
      refresh()
-     el('resultMsg').textContent='Selection matched. Review it and choose Save. Select the parent of the previous batch folder to skip verified files.'
-   }else el('resultMsg').textContent='No selection loaded.'
- }catch(e){if(current===ticket)el('resultMsg').textContent=accessErrors[e]||'Selection mismatch. Rescan the unchanged source with the same scope and record set.'}
+     localText(el('resultMsg'),tr('task.review'))
+   }else localText(el('resultMsg'),tr('task.none'))
+ }catch(e){if(current===ticket)localText(el('resultMsg'),errorMessage(e,'task.mismatch'))}
  finally{el('layout').disabled=false;controls(false);if(search)totals()}
 }
 el('save').onclick=async()=>{
@@ -721,13 +739,13 @@ el('save').onclick=async()=>{
  const id=current.id
  controls(true)
  el('layout').disabled=el('save').disabled=true
- el('resultMsg').textContent='Choose another physical disk. Each copy will be read back and checked.'
+ localText(el('resultMsg'),tr('save.destination'))
  try{
    const count=await invoke('save_candidates',{id,layout:layoutIndex(),items:[...picked]})
-   if(current?.id===id)el('resultMsg').textContent=count?count+' copies verified. See DiskOtter-verified.json in the batch folder for sizes and SHA-256 checksums.':'Save cancelled.'
+   if(current?.id===id)localText(el('resultMsg'),count?tr('save.verified',count):tr('save.cancel'))
  }catch(e){
-   const errors={report_failed:'The verification report could not be saved. Keep any completed files and retry.',source_changed:'The source allocation or file contents changed. Scan again.',already_exists:'A file in this batch has changed. Nothing was overwritten. Choose a fresh destination.',same_disk:'Select a different physical drive.',unknown_disk:'Cannot verify the physical drive. Choose a direct local disk.',no_space:'Insufficient free space.',verify_failed:'Verification failed. The incomplete copy was discarded.'}
-   if(current?.id===id)el('resultMsg').textContent=errors[e]||accessErrors[e]||'Save stopped. Completed files are still on the destination.'
+
+   if(current?.id===id)localText(el('resultMsg'),errorMessage(e,'save.stopped','save'))
  }finally{
    controls(false)
    el('layout').disabled=false
@@ -736,11 +754,11 @@ el('save').onclick=async()=>{
 }
 function scopeDescription(){
  const v=el('scope-folder').value
- if(!v)return 'Choose a folder to start.'
- return '/'+dirs[Number(v)]+' · '+(el('recursive').checked?'Including subfolders':'This folder only')
+ if(!v)return tr('scope.start')
+ return separated('/'+dirs[Number(v)],tr(el('recursive').checked?'scope.recursive':'scope.direct'))
 }
 function describeScope(){
- el('scope-hint').textContent=scopeDescription()
+ localText(el('scope-hint'),scopeDescription())
  el('scan-scope').disabled=busy||!el('scope-folder').value
 }
 const dirSize=250
@@ -752,11 +770,11 @@ function renderDirs(keep=''){
  el('scope-folder').replaceChildren(nodes)
  el('scope-folder').value=keep
  el('more-folders').hidden=matchingDirs.length<=dirSize
- el('dirs-page').textContent=(dirPage+1)+' / '+Math.ceil(matchingDirs.length/dirSize)+' · '+matchingDirs.length+' folders'
+ localText(el('dirs-page'),tr('scope.page',dirPage+1,Math.ceil(matchingDirs.length/dirSize),localNumber(matchingDirs.length)))
  el('dirs-back').disabled=busy||!dirPage
  el('dirs-next').disabled=busy||start+dirSize>=matchingDirs.length
  describeScope()
- if(!matchingDirs.length)el('scope-hint').textContent='No matching directories. Try another name.'
+ if(!matchingDirs.length)localText(el('scope-hint'),tr('scope.noMatch'))
 }
 el('dirs-back').onclick=()=>{dirPage--;renderDirs()}
 el('dirs-next').onclick=()=>{dirPage++;renderDirs()}
@@ -773,16 +791,16 @@ function showScope(keep=''){
  el('rescope').hidden=true
  el('folder-query').value=''
  el('choose').classList.add('secondary')
- el('rescope').textContent=liveFolder?'Change depth':'Change folder or depth'
- el('choose').textContent='Open another image'
- el('status').textContent=liveFolder?'Confirm the selected folder':'Choose a folder'
- el('scope-label').textContent=liveFolder?'Selected Windows folder':'Folder in this image'
+ localText(el('rescope'),tr(liveFolder?'scope.changeDepth':'scope.change'))
+ localText(el('choose'),tr('image.another'))
+ localText(el('status'),tr(liveFolder?'scope.confirm':'scope.choose'))
+ localText(el('scope-label'),tr(liveFolder?'scope.selected':'scope.label'))
  el('folder-query').hidden=liveFolder
  if(liveFolder){
-   el('choose').textContent='Open disk image'
+   localText(el('choose'),tr('image.open'))
    keep='0'
  }
- el('report').textContent=''
+ localText(el('report'),'')
  filterDirs(keep)
  el(liveFolder?'recursive':'folder-query').focus()
 }
@@ -799,7 +817,7 @@ async function changeScope(){
    showScope(keep)
  }catch{
    discard()
-   el('status').textContent='Please reopen this image.'
+   localText(el('status'),tr('source.reopen'))
  }finally{controls(false)}
 }
 async function scanScope(){
@@ -808,8 +826,8 @@ async function scanScope(){
  const scope={index:Number(el('scope-folder').value),recursive:el('recursive').checked}
  controls(true)
  el('scope-panel').hidden=true
- el('status').textContent='Checking deleted records…'
- el('report').textContent=scopeDescription()
+ localText(el('status'),tr('scope.checking'))
+ localText(el('report'),scopeDescription())
  el('progress').hidden=false
  try{
    const out=await invoke('start',{id:ticket.id,scope})
@@ -819,11 +837,11 @@ async function scanScope(){
  }catch{
    if(ticket!==current)return
    discard()
-   el('status').textContent='Cannot verify this folder. Choose the source again.'
+   localText(el('status'),tr('scope.unverified'))
  }finally{el('progress').hidden=true;controls(false)}
 }
 el('folder-query').oninput=()=>filterDirs()
 el('scope-folder').onchange=el('recursive').onchange=describeScope
 el('scan-scope').onclick=scanScope
 el('rescope').onclick=changeScope
-boot().catch(()=>{el('status').textContent='Workspace unavailable'})
+boot().catch(()=>localText(el('status'),tr('workspace.error')))

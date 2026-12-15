@@ -2,6 +2,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 mod export;
 mod jobs;
+mod language;
 #[cfg(windows)]
 mod live;
 #[cfg(target_os = "macos")]
@@ -111,9 +112,9 @@ async fn choose(mode: Mode, jobs: State<'_, Jobs>) -> Result<Option<Ticket>, &'s
     }
     let dialog = rfd::AsyncFileDialog::new();
     let dialog = if mode == Mode::Video {
-        dialog.add_filter("Video copy", &["mp4", "mov"])
+        dialog.add_filter(language::video(), &["mp4", "mov"])
     } else {
-        dialog.add_filter("Raw image", &["img", "raw", "dd"])
+        dialog.add_filter(language::image(), &["img", "raw", "dd"])
     };
     let Some(file) = dialog.pick_file().await else {
         return Ok(None);
@@ -232,7 +233,7 @@ async fn load_batch(
     #[cfg(any(windows, target_os = "macos"))]
     {
         let Some(folder) = rfd::AsyncFileDialog::new()
-            .set_title("Choose a previous DiskOtter batch folder on another disk")
+            .set_title(language::batch())
             .pick_folder()
             .await
         else {
@@ -267,7 +268,7 @@ struct Hint {
 async fn task_hint() -> Result<Option<Hint>, &'static str> {
     use std::io::Read;
     let Some(dir) = rfd::AsyncFileDialog::new()
-        .set_title("Choose a saved DiskOtter task")
+        .set_title(language::task())
         .pick_folder()
         .await
     else {
@@ -293,14 +294,32 @@ async fn task_hint() -> Result<Option<Hint>, &'static str> {
 }
 #[tauri::command]
 fn preferences() -> serde_json::Value {
-    session::public()
+    let prefs = session::public();
+    #[cfg(target_os = "macos")]
+    let prefs = {
+        let mut value = prefs;
+        value["language"] = serde_json::json!(if diskotter_macread::prefers_chinese() {
+            "zh-CN"
+        } else {
+            "en"
+        });
+        value
+    };
+    prefs
+}
+
+#[tauri::command]
+async fn set_language(window: tauri::WebviewWindow, language: String) -> Result<(), &'static str> {
+    language::set(&window, &language)
 }
 
 #[cfg(target_os = "macos")]
 async fn confirm_output(job: &jobs::Job) -> bool {
-    if job.input_type()=="image" && !mac::consent("Confirm the original device is disconnected or isolated. Save to a disk separate from the image. / 请确认原始介质已断开或隔离，并选择与镜像不同的物理盘。").await{return false}
+    if job.input_type() == "image" && !mac::consent(language::save(), language::isolate()).await {
+        return false;
+    }
     if matches!(job.mode, Mode::Apple | Mode::Research | Mode::Logical) {
-        return mac::consent("Save as ordinary files? Extended attributes and package behavior are not restored. HFS resource forks are separate .rsrc files. Available dates are kept in the report. / 以普通文件另存，扩展属性及文件包行为不保留。HFS 资源分叉单独保存，可核实时间写入报告。").await;
+        return mac::consent(language::save(), language::ordinary()).await;
     }
     true
 }
@@ -321,9 +340,9 @@ async fn batch_action(
         return Ok(None);
     }
     let title = if action == "check" {
-        "Save the task and validation journal on another physical drive"
+        language::save_task()
     } else {
-        "Select the original DiskOtter batch folder"
+        language::original_batch()
     };
     let Some(dir) = rfd::AsyncFileDialog::new()
         .set_title(title)
@@ -334,7 +353,7 @@ async fn batch_action(
     };
     let target = if action == "retry" {
         let Some(out) = rfd::AsyncFileDialog::new()
-            .set_title("Select a copy destination on a separate drive")
+            .set_title(language::copy())
             .pick_folder()
             .await
         else {
@@ -373,7 +392,7 @@ async fn save_candidates(
         return Ok(0);
     }
     let Some(dir) = rfd::AsyncFileDialog::new()
-        .set_title("Select a folder on a separate physical drive")
+        .set_title(language::destination())
         .pick_folder()
         .await
     else {
@@ -390,7 +409,7 @@ async fn image_disk(id: String, jobs: State<'_, Jobs>) -> Result<Option<String>,
     #[cfg(any(windows, target_os = "macos"))]
     {
         let Some(dir) = rfd::AsyncFileDialog::new()
-            .set_title("Choose another physical disk for the full image")
+            .set_title(language::image_target())
             .pick_folder()
             .await
         else {
@@ -443,6 +462,7 @@ fn main() {
             workspace_ready,
             mac_control,
             preferences,
+            set_language,
             task_hint,
             batch_action,
             smoke_done,

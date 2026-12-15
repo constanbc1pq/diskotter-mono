@@ -42,7 +42,7 @@ impl Jobs {
             (None, Some(l)) if mode == Mode::Logical => {
                 let b = Arc::new(l);
                 mac.logical = Some(b.clone());
-                (b, "Authorized local copy / 已授权副本".into())
+                (b, crate::language::logical_source().into())
             }
             _ => return Err("invalid_scope"),
         };

@@ -1,5 +1,6 @@
 //! Resolve a local file to exactly one physical device. Never treat APFS
 //! volume, snapshot or synthesized container numbers as whole disks.
+use crate::language;
 use serde::Deserialize;
 use std::{
     fs,
@@ -229,10 +230,12 @@ struct Pick {
     number: u32,
     time: u64,
     label: String,
+    scope: &'static str,
     imaging: bool,
 }
 #[derive(Serialize)]
 pub struct Choice {
+    scope: &'static str,
     id: String,
     label: String,
 }
@@ -316,7 +319,8 @@ fn enumerate(imaging: bool) -> Result<Vec<Pick>> {
             m.bytes as f64 / 1e9,
             m.name
         );
-        let pick = |parts, volume, node, label| Pick {
+        let pick = |parts, volume, node, label, scope| Pick {
+            scope,
             parts,
             volume,
             node,
@@ -330,7 +334,8 @@ fn enumerate(imaging: bool) -> Result<Vec<Pick>> {
                 vec![part(m, &desc)],
                 None,
                 String::new(),
-                format!("{label} · Entire disk / 整盘成像"),
+                label,
+                "disk",
             ));
             continue;
         }
@@ -402,6 +407,7 @@ fn enumerate(imaging: bool) -> Result<Vec<Pick>> {
                         Some(uuid.simple().to_string().to_uppercase()),
                         node.into(),
                         format!("{title} / {} · {node}", text(vol, "Name")),
+                        "volume",
                     ));
                 }
             }
@@ -411,15 +417,11 @@ fn enumerate(imaging: bool) -> Result<Vec<Pick>> {
                 None,
                 if apple { String::new() } else { name },
                 title,
+                "partition",
             ));
         }
         if valid && !group.is_empty() {
-            all.push(pick(
-                group,
-                None,
-                String::new(),
-                format!("{label} · Eligible volumes / 全部合格卷"),
-            ));
+            all.push(pick(group, None, String::new(), label, "group"));
             all.extend(choices)
         }
     }
@@ -438,8 +440,9 @@ pub fn list(imaging: bool) -> Result<Vec<Choice>> {
         .map(|choice| {
             let id = uuid::Uuid::new_v4().to_string();
             let label = choice.label.clone();
+            let scope = choice.scope;
             guard.insert(id.clone(), choice);
-            Choice { id, label }
+            Choice { id, label, scope }
         })
         .collect())
 }
@@ -508,16 +511,16 @@ pub fn authorize(id: &str, folder: Option<PathBuf>, imaging: bool) -> Result<Aut
 }
 impl Authorization {
     pub fn description(&self) -> String {
-        let scope =
-            self.pin
-                .as_ref()
-                .map(|p| p.relative.as_str())
-                .unwrap_or(if self.pick.imaging {
-                    "Entire physical disk / 整个物理磁盘"
-                } else {
-                    "Selected volumes / 所选卷"
-                });
-        format!("{}\n{}\nRead only for this session. Folder search reads volume metadata. Disconnect or cancel to revoke.\n仅本次只读。目录搜索需要读取卷元数据。取消或断开后失效。",self.pick.label,scope)
+        let scope = self
+            .pin
+            .as_ref()
+            .map(|p| p.relative.as_str())
+            .unwrap_or_else(|| match self.pick.scope {
+                "disk" => language::whole(),
+                "group" => language::eligible(),
+                _ => language::selected(),
+            });
+        format!("{}\n{}\n{}", self.pick.label, scope, language::read())
     }
     pub fn open(self) -> Result<Binding> {
         let mut readers = vec![];
@@ -843,16 +846,17 @@ async fn worker<T: Send + 'static>(f: impl FnOnce() -> Result<T> + Send + 'stati
         .await
         .map_err(|_| "worker_failed")?
 }
-pub(crate) async fn consent(message: &str) -> bool {
+pub(crate) async fn consent(title: &str, message: &str) -> bool {
     use rfd::{AsyncMessageDialog, MessageButtons, MessageDialogResult};
+    let proceed = language::confirm();
     matches!(
         AsyncMessageDialog::new()
-            .set_title("DiskOtter · Read-only access / 只读访问")
+            .set_title(title)
             .set_description(message)
-            .set_buttons(MessageButtons::OkCancel)
+            .set_buttons(MessageButtons::OkCancelCustom(proceed.into(),language::cancel().into()))
             .show()
             .await,
-        MessageDialogResult::Ok
+        MessageDialogResult::Custom(label) if label==proceed
     )
 }
 pub async fn command_ipc(input: Json, jobs: Jobs) -> Result<Json> {
@@ -877,11 +881,14 @@ pub async fn command_ipc(input: Json, jobs: Jobs) -> Result<Json> {
                 _ => 0,
             };
             if code != 0 {
-                if !consent(if code == 1 {
-                    "Request the signed read-only service? / 申请启用签名只读服务？"
-                } else {
-                    "End the task and unregister the service? / 结束任务并撤销服务？"
-                })
+                if !consent(
+                    language::access(),
+                    if code == 1 {
+                        language::enable()
+                    } else {
+                        language::revoke()
+                    },
+                )
                 .await
                 {
                     return Err("permission_cancelled");
@@ -892,7 +899,7 @@ pub async fn command_ipc(input: Json, jobs: Jobs) -> Result<Json> {
         }
         Request::Logical => {
             let Some(folder) = rfd::AsyncFileDialog::new()
-                .set_title("Readable local backup folder / 仅限本地已读明文副本")
+                .set_title(language::logical())
                 .pick_folder()
                 .await
             else {
@@ -914,7 +921,7 @@ pub async fn command_ipc(input: Json, jobs: Jobs) -> Result<Json> {
         } => {
             let folder = if finder {
                 let Some(path) = rfd::AsyncFileDialog::new()
-                    .set_title("Existing folder on an external drive / 外接盘上现存的目录")
+                    .set_title(language::finder())
                     .pick_folder()
                     .await
                 else {
@@ -925,7 +932,7 @@ pub async fn command_ipc(input: Json, jobs: Jobs) -> Result<Json> {
                 None
             };
             let grant = worker(move || authorize(&id, folder, imaging)).await?;
-            if !consent(&grant.description()).await {
+            if !consent(language::access(), &grant.description()).await {
                 return Err("permission_cancelled");
             }
             worker(move || {
