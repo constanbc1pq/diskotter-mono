@@ -4,6 +4,8 @@ mod export;
 mod jobs;
 #[cfg(windows)]
 mod live;
+#[cfg(target_os = "macos")]
+mod mac;
 use jobs::{Jobs, Mode, Outcome, Selection, Ticket};
 use tauri::State;
 fn smoke() -> bool {
@@ -220,7 +222,7 @@ async fn load_batch(
     jobs: State<'_, Jobs>,
 ) -> Result<Option<Vec<usize>>, &'static str> {
     let job = jobs.find(&id)?;
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     {
         let Some(folder) = rfd::AsyncFileDialog::new()
             .set_title("Choose a previous DiskOtter batch folder on another disk")
@@ -237,7 +239,7 @@ async fn load_batch(
         jobs.find(&id)?;
         Ok(Some(selection))
     }
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let _ = (job, layout);
         Err("windows_only")
@@ -251,7 +253,7 @@ async fn save_candidates(
     jobs: State<'_, Jobs>,
 ) -> Result<usize, &'static str> {
     let job = jobs.find(&id)?;
-    if !cfg!(windows) {
+    if !cfg!(any(windows, target_os = "macos")) {
         return Err("windows_only");
     }
     if items.is_empty() || items.len() > 1000 {

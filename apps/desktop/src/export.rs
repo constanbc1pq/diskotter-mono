@@ -1,4 +1,4 @@
-//! Isolated, no-clobber exports to a separately chosen local disk on Windows.
+//! Isolated, no-clobber exports to a separately chosen local disk on Windows or macOS.
 use crate::jobs::Job;
 use sha2::{Digest, Sha256};
 use std::{
@@ -19,7 +19,9 @@ pub(crate) fn disk(path: &Path) -> Result<u32> {
     }
     diskotter_winread::check_destination(path).map_err(|_| "unknown_disk")
 }
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+pub(crate) use crate::mac::disk;
+#[cfg(not(any(windows, target_os = "macos")))]
 pub(crate) fn disk(_: &Path) -> Result<u32> {
     Err("windows_only")
 }
@@ -108,7 +110,7 @@ fn read_batch(file: &Path) -> Result<Batch> {
     }
     Ok(value)
 }
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 pub fn reopen(job: &Job, layout: usize, folder: &Path) -> Result<Vec<usize>> {
     let path = folder.join(BATCH);
     let dest = disk(folder)?;
@@ -182,12 +184,19 @@ pub fn save(job: &Job, layout: usize, mut items: Vec<usize>, dir: &Path) -> Resu
     )?;
     let mut required = 1u64 << 20;
     let mut pending = vec![];
+    let mut verified = vec![];
     for &i in &items {
         job.check()?;
         let f = entries.get(i).ok_or("invalid_selection")?;
         let size = f.length.parse::<u64>().map_err(|_| "invalid_size")?;
         let dir = tree_folder(&folder, f.path.as_deref(), destination)?;
         let file = dir.join(safe_leaf(i, &f.name));
+        let relative = file.strip_prefix(&folder).map_err(|_| "invalid_folder")?;
+        verified.push(serde_json::json!({
+            "item": i, "relative_output": relative, "bytes": f.length, "sha256": f.sha256,
+            "method": f.origin, "path_known": f.path.is_some(),
+            "verification": "copy_matches_selected_bytes"
+        }));
         if file.try_exists().map_err(|_| "invalid_folder")? {
             if disk(&file)? != destination || !file.is_file() {
                 return Err("unknown_disk");
@@ -201,6 +210,30 @@ pub fn save(job: &Job, layout: usize, mut items: Vec<usize>, dir: &Path) -> Resu
         }
         required = required.checked_add(size).ok_or("invalid_size")?;
         pending.push((i, dir));
+    }
+    let report = serde_json::to_vec_pretty(&serde_json::json!({
+        "version":1, "original_content_verified":false, "files":verified
+    }))
+    .map_err(|_| "report_failed")?;
+    let receipt = folder.join("DiskOtter-verified.json");
+    let exists = receipt.try_exists().map_err(|_| "report_failed")?;
+    if exists {
+        if disk(&receipt)? != destination || !receipt.is_file() {
+            return Err("unknown_disk");
+        }
+        let mut old = Vec::new();
+        std::fs::File::open(&receipt)
+            .map_err(|_| "report_failed")?
+            .take(report.len() as u64 + 1)
+            .read_to_end(&mut old)
+            .map_err(|_| "report_failed")?;
+        if old != report {
+            return Err("already_exists");
+        }
+    } else {
+        required = required
+            .checked_add(report.len() as u64)
+            .ok_or("invalid_size")?;
     }
     if fs2::available_space(&target).map_err(|_| "space_unknown")? < required {
         return Err("no_space");
@@ -224,6 +257,22 @@ pub fn save(job: &Job, layout: usize, mut items: Vec<usize>, dir: &Path) -> Resu
         }
         part.persist_noclobber(folder.join(safe_leaf(i, &entry.name)))
             .map_err(|_| "cannot_commit")?;
+    }
+    job.confirm_source()?;
+    if !exists {
+        if disk(&folder)? != destination || job.source_disk()? == destination {
+            return Err("unknown_disk");
+        }
+        let mut file = tempfile::NamedTempFile::new_in(&folder).map_err(|_| "report_failed")?;
+        file.write_all(&report)
+            .and_then(|_| file.as_file().sync_all())
+            .map_err(|_| "report_failed")?;
+        job.check()?;
+        if disk(&folder)? != destination {
+            return Err("unknown_disk");
+        }
+        file.persist_noclobber(receipt)
+            .map_err(|_| "report_failed")?;
     }
     Ok(items.len())
 }

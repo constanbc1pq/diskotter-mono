@@ -35,3 +35,9 @@ section{min-width:0}#files{padding:20px}select,input[type=search]{min-width:0;bo
 #more-folders{font-size:13px;text-align:center}
 
 #report details{font-size:14px;margin-top:10px}#report summary{cursor:pointer}#report ol{max-height:150px;overflow:auto;padding-left:26px}
+
+#browse{margin-bottom:12px}#chosen-folder{font-size:14px;cursor:pointer;overflow-wrap:anywhere}
+#directory-search{width:100%;margin:8px 0;padding:9px}#folder{height:180px;overflow:auto;border:1px solid #c5d8d3;border-radius:8px}
+#folder [role=option]{padding:0 12px;font-size:14px;line-height:30px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
+#folder [aria-selected=true]{background:#ddf5ed}#folder [role=option]:hover,#folder:focus .active{background:#106a57;color:#fff}
+#clear-picks{font-size:13px;padding:6px 9px}

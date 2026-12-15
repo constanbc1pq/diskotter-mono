@@ -787,6 +787,7 @@ dependencies = [
  "diskotter-source",
  "diskotter-winread",
  "fs2",
+ "plist",
  "rfd",
  "serde",
  "serde_json",

@@ -435,7 +435,7 @@ impl Job {
             Outcome::Search {
                 layouts,
                 skipped_partitions: 0,
-                export_enabled: cfg!(windows),
+                export_enabled: cfg!(any(windows, target_os = "macos")),
             }
         } else if matches!(self.mode, Mode::Deleted | Mode::Folder | Mode::Formatted) {
             let selection = if let Some(choice) = scope {
@@ -459,7 +459,7 @@ impl Job {
             Outcome::Search {
                 layouts,
                 skipped_partitions,
-                export_enabled: cfg!(windows),
+                export_enabled: cfg!(any(windows, target_os = "macos")),
             }
         } else {
             let b = image.read(0, 512).map_err(|_| "read_error")?;
@@ -477,7 +477,7 @@ impl Job {
                 return Ok(Outcome::Search {
                     layouts,
                     skipped_partitions: 0,
-                    export_enabled: cfg!(windows),
+                    export_enabled: cfg!(any(windows, target_os = "macos")),
                 });
             }
             let mut scan = Scan::new(image, MAX_WINDOW as u32).map_err(|_| "image_too_large")?;
@@ -669,6 +669,11 @@ fn vhd_export() {
         next.run(None).unwrap();
         assert_eq!(crate::export::reopen(&next, 0, &batch), Ok(items.clone()));
         assert_eq!(save(&next, 0, items.clone(), dest.path()), Ok(items.len()));
+        let report: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(batch.join("DiskOtter-verified.json")).unwrap())
+                .unwrap();
+        assert_eq!(report["files"].as_array().unwrap().len(), items.len());
+        assert_eq!(report["original_content_verified"], false);
         if mask == 10 {
             let mut queue = vec![batch.clone()];
             let mut copies = vec![];

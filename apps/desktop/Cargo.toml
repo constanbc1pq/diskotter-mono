@@ -19,3 +19,6 @@ sha2 = "0.10"
 tempfile = "3"
 fs2 = "0.4"
 diskotter-winread = { path = "../../crates/winread" }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+plist = "1"

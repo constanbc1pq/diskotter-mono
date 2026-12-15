@@ -15,6 +15,7 @@ function controls(locked){
  el('disk').disabled=el('refresh-disks').disabled=locked
  el('scan-disk').disabled=locked||!el('disk').value
  el('resume').disabled=locked
+ for(const node of document.querySelectorAll('#rows input,#rows button,#clear-picks,#all,#origin,#category,#filter,#directory-search'))node.disabled=locked
  el('choose').disabled=locked
  el('choose-local').disabled=locked
  el('rescope').disabled=locked
@@ -197,6 +198,23 @@ async function boot(){
      }
      if(document.body.textContent.includes('PRIVATE_MARKER'))return
    }
+   mode='deleted'
+   clearResults()
+   const candidates=Array.from({length:10000},(_,i)=>({path:'Item'+i+'/a.txt',name:'a.txt',length:'1',origin:'deleted'}))
+   candidates.push({name:'lost.txt',length:'1',origin:'deleted'})
+   renderSearch({layouts:[{candidates,volume_offset:'0',cluster_bytes:4096,table_offset:'0',withheld:0}]})
+   el('browse').open=true
+   directoryBox.scrollTop=9990*dirHeight
+   paintFolders()
+   if(directoryBox.scrollTop<9000*dirHeight||directoryBox.querySelectorAll('[role=option]').length>16)return
+   el('directory-search').value='Item9999'
+   filterFolders()
+   chooseFolder(1)
+   if(visible.length!==1||visible[0]!==9999)return
+   el('directory-search').value='No verified'
+   filterFolders()
+   chooseFolder(1)
+   if(visible.length!==1||visible[0]!==10000)return
    await invoke('smoke_done')
  }
 }
@@ -241,6 +259,7 @@ function clearResults(){
  el('preview').hidden=true
  el('preview').textContent=''
  el('resultMsg').textContent=''
+ directories=[];matches=[];folderChoice='';el('browse').open=false
  for(const id of ['rows','folder','layout'])el(id).replaceChildren()
  el('filter').value=''
  picked.clear()
@@ -265,7 +284,7 @@ function changeLayout(){
  picked.clear()
  el('filter').value=''
  el('preview').hidden=true
- el('resultMsg').textContent=search.export_enabled?'Choose up to 1,000 items. Save to another disk. Retry with the same selection and destination to verify and skip completed files.':'This build supports preview. Separate-disk export requires Windows.'
+ el('resultMsg').textContent=search.export_enabled?'Choose up to 1,000 items. Save to another disk. Retry with the same selection and destination to verify and skip completed files.':'This build supports preview. Separate-disk export requires Windows or macOS.'
  const layout=search.layouts[layoutIndex()]
  el('status').textContent=layout.candidates.length+' candidates'
  const where=mode==='folder'?scopeDescription()+'\n':''
@@ -286,14 +305,83 @@ function changeLayout(){
  el('category').value=''
  el('origin').replaceChildren(new Option('All recovery methods',''))
  for(const key of new Set(files().map(f=>f.origin)))el('origin').add(new Option(key.replaceAll('_',' '),key))
- const folders=new Set(files().map(folderOf))
- el('folder').replaceChildren(new Option('All folders',''))
- for(const folder of [...folders].sort())el('folder').add(new Option(folder==='?'?'No verified path':folder,folder))
+ directories=[...new Set(files().map(folderOf))].sort()
+ resetFolders()
  refresh()
 }
+let directories=[],matches=[],folderChoice='',activeDir=0
+const directoryBox=el('folder'),dirHeight=30
+const dirLabel=name=>name==='?'?'No verified path':name||'All folders'
+function resetFolders(){
+ folderChoice=''
+ el('browse').open=false
+ el('chosen-folder').textContent=dirLabel('')
+ el('directory-search').value=''
+ filterFolders()
+}
+function filterFolders(){
+ const q=el('directory-search').value.trim().toLowerCase()
+ matches=['',...directories.filter(key=>dirLabel(key).toLowerCase().includes(q))]
+ activeDir=q&&matches.length>1?1:0
+ directoryBox.scrollTop=0
+ paintFolders()
+}
+function chooseFolder(index){
+ if(busy||!search||index>=matches.length)return
+ folderChoice=matches[index]
+ el('chosen-folder').textContent=dirLabel(folderChoice)
+ el('browse').open=false
+ el('chosen-folder').focus()
+ refresh()
+}
+function paintFolders(){
+ if(!matches.length)return
+ const start=Math.max(0,Math.floor(directoryBox.scrollTop/dirHeight)-4)
+ const end=Math.min(matches.length,start+16)
+ const container=document.createElement('div')
+ container.style.paddingTop=start*dirHeight+'px'
+ container.style.paddingBottom=(matches.length-end)*dirHeight+'px'
+ directoryBox.removeAttribute('aria-activedescendant')
+ for(let i=start;i<end;i++){
+   const key=matches[i],row=document.createElement('div')
+   row.textContent=row.title=dirLabel(key)
+   row.id='dir-'+i
+   row.setAttribute('role','option')
+   row.setAttribute('aria-selected',String(key===folderChoice))
+   row.setAttribute('aria-posinset',String(i+1))
+   row.setAttribute('aria-setsize',String(matches.length))
+   if(i===activeDir){
+     row.className='active'
+     directoryBox.setAttribute('aria-activedescendant',row.id)
+   }
+   row.onclick=()=>chooseFolder(i)
+   container.append(row)
+ }
+ directoryBox.replaceChildren(container)
+}
+directoryBox.onscroll=paintFolders
+el('directory-search').oninput=filterFolders
+el('directory-search').onkeydown=e=>{
+ if(e.key==='ArrowDown'){e.preventDefault();directoryBox.focus()}
+ if(e.key==='Enter')chooseFolder(activeDir)
+}
+directoryBox.onkeydown=e=>{
+ if(e.key==='Enter'||e.key===' '){e.preventDefault();chooseFolder(activeDir);return}
+ const move={ArrowUp:-1,ArrowDown:1,PageDown:6,PageUp:-6,Home:-matches.length,End:matches.length}[e.key]
+ if(move===undefined)return
+ e.preventDefault()
+ activeDir=Math.min(matches.length-1,Math.max(0,activeDir+move))
+ const offset=activeDir*dirHeight
+ if(offset<directoryBox.scrollTop)directoryBox.scrollTop=offset
+ if(offset+dirHeight>directoryBox.scrollTop+directoryBox.clientHeight)directoryBox.scrollTop=offset+dirHeight-directoryBox.clientHeight
+ paintFolders()
+}
+el('clear-picks').onclick=()=>{if(!busy&&search){picked.clear();refresh(true)}}
 function totals(){
  const bytes=[...picked].reduce((n,i)=>n+Number(files()[i].length),0)
  el('count').textContent=picked.size+' selected · '+(bytes/1048576).toFixed(2)+' MiB · '+visible.length+' shown'
+ el('clear-picks').disabled=busy||!picked.size
+ el('all').indeterminate=visible.some(i=>picked.has(i))&&visible.some(i=>!picked.has(i))
  el('all').checked=visible.length>0&&visible.every(i=>picked.has(i))
  el('save').disabled=busy||!search?.export_enabled||!picked.size||picked.size>1000
 }
@@ -313,7 +401,7 @@ function category(file){
 function refresh(keep=false){
  if(keep!==true)page=0
  if(!search)return
- const q=el('filter').value.trim().toLowerCase(),folder=el('folder').value
+ const q=el('filter').value.trim().toLowerCase(),folder=folderChoice
  const rows=document.createDocumentFragment()
  visible=[]
  files().forEach((file,i)=>{
@@ -337,12 +425,14 @@ function refresh(keep=false){
    check.type='checkbox'
    check.setAttribute('aria-label','Select '+file.name)
    check.checked=picked.has(i)
+   check.disabled=busy
    check.onchange=()=>{if(check.checked)picked.add(i);else picked.delete(i);totals()}
    btn.textContent=(mode==='card'?(file.origin.includes('deleted')?'[Deleted] ':file.origin==='previous_card_layout_guess'?'[Historical guess] ':'[Live] '):'')+(file.path||((file.origin==='anonymous_content'?'No original name · ':'Orphan · ')+file.name))
    if(mode==='fragments')btn.textContent=(file.samples?'[Silent excerpt] ':'[Reconstructed] ')+file.name
    if(file.origin==='avc_decode_failed')btn.textContent='[Decode failed] '+file.name
    if(file.origin==='avc_decoded_origin_unverified')btn.textContent='[Decoded] '+file.name
    if(category(file)==='proxy')btn.textContent='[Possible proxy] '+btn.textContent
+   btn.disabled=busy
    btn.onclick=()=>preview(i)
    size.textContent=Number(file.length).toLocaleString()+' B'
    row.append(check,btn,size)
@@ -388,7 +478,8 @@ function showEvidence(item,evidence,spans){
      const first=f.samples.first
      const btn=line('button','Samples '+(first+1)+'–'+(first+f.samples.count))
      btn.setAttribute('aria-pressed',String(i===item))
-     btn.onclick=()=>preview(i)
+     btn.disabled=busy
+   btn.onclick=()=>preview(i)
    }
  }else if(evidence.tracks.length){
    for(const t of evidence.tracks){
@@ -453,7 +544,7 @@ async function preview(item){
  el('seek').hidden=photo
  msg.textContent=photo?'JPEG decoded from the selected bytes.':'Check several points. Playback alone cannot verify the original clip.'
 }
-el('origin').onchange=el('category').onchange=el('folder').onchange=refresh
+el('origin').onchange=el('category').onchange=refresh
 el('filter').oninput=refresh
 el('layout').onchange=changeLayout
 el('all').onchange=()=>{
@@ -471,7 +562,8 @@ el('resume').onclick=async()=>{
    if(current!==ticket)return
    if(selection){
      picked=new Set(selection)
-     el('filter').value=el('folder').value=el('category').value=el('origin').value=''
+     resetFolders()
+     el('filter').value=el('category').value=el('origin').value=''
      refresh()
      el('resultMsg').textContent='Selection matched. Review it and choose Save. Select the parent of the previous batch folder to skip verified files.'
    }else el('resultMsg').textContent='No selection loaded.'
@@ -486,9 +578,9 @@ el('save').onclick=async()=>{
  el('resultMsg').textContent='Choose another physical disk. Each copy will be read back and checked.'
  try{
    const count=await invoke('save_candidates',{id,layout:layoutIndex(),items:[...picked]})
-   if(current?.id===id)el('resultMsg').textContent=count?count+' copies verified on the destination.':'Save cancelled.'
+   if(current?.id===id)el('resultMsg').textContent=count?count+' copies verified. See DiskOtter-verified.json in the batch folder for sizes and SHA-256 checksums.':'Save cancelled.'
  }catch(e){
-   const errors={source_changed:'The source allocation or file contents changed. Scan again.',already_exists:'A file in this batch has changed. Nothing was overwritten. Choose a fresh destination.',same_disk:'Select a different physical drive.',unknown_disk:'Cannot verify the physical drive. Choose a direct local disk.',no_space:'Insufficient free space.',verify_failed:'Verification failed. The incomplete copy was discarded.'}
+   const errors={report_failed:'The verification report could not be saved. Keep any completed files and retry.',source_changed:'The source allocation or file contents changed. Scan again.',already_exists:'A file in this batch has changed. Nothing was overwritten. Choose a fresh destination.',same_disk:'Select a different physical drive.',unknown_disk:'Cannot verify the physical drive. Choose a direct local disk.',no_space:'Insufficient free space.',verify_failed:'Verification failed. The incomplete copy was discarded.'}
    if(current?.id===id)el('resultMsg').textContent=errors[e]||accessErrors[e]||'Save stopped. Completed files are still on the destination.'
  }finally{
    controls(false)
