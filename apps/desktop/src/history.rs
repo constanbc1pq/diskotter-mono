@@ -89,7 +89,12 @@ fn denied(err: std::io::Error) -> &'static str {
 }
 pub fn prepare(live: PathBuf, bin: bool) -> Result<Value> {
     let identity = platform::directory(&live)?;
-    let disk = platform::disk(&live)?;
+    #[cfg(target_os = "macos")]
+    let startup = !bin && platform::is_startup(&live);
+    #[cfg(target_os = "macos")]
+    let (disk, deep_blocked) = crate::mac::history_source(&live, startup)?;
+    #[cfg(windows)]
+    let (disk, deep_blocked) = (platform::disk(&live)?, None::<&str>);
     let mut options = Vec::new();
     let mut list = Vec::new();
     let mut add = |kind: Kind, code: &str, label: &str| {
@@ -116,13 +121,15 @@ pub fn prepare(live: PathBuf, bin: bool) -> Result<Value> {
             Err(_) => unavailable = true,
         }
         #[cfg(target_os = "macos")]
-        if platform::is_startup(&live) {
+        if startup && deep_blocked.is_none() {
             add(Kind::Deep, "deep", "")
         }
         add(Kind::Compare, "compare", "");
     }
     *OPTIONS.lock().map_err(|_| "busy")? = options;
-    Ok(json!({"history":true,"location":live,"versions":list,"unavailable":unavailable}))
+    Ok(
+        json!({"history":true,"location":live,"versions":list,"unavailable":unavailable,"deepBlocked":deep_blocked}),
+    )
 }
 #[tauri::command]
 pub async fn history_locations(app: tauri::AppHandle, place: Place) -> Result<Value> {
@@ -145,6 +152,25 @@ pub async fn history_open(
     if crate::smoke() {
         return Err("invalid_mode");
     }
+    // Cancelling the folder picker must leave the original location usable,
+    // especially when a backup is the only available comparison source.
+    let compare = {
+        let choices = OPTIONS.lock().map_err(|_| "busy")?;
+        let choice = choices.iter().find(|c| c.id == key).ok_or("stale_handle")?;
+        matches!(choice.kind, Kind::Compare)
+    };
+    let path = if compare {
+        let Some(p) = rfd::AsyncFileDialog::new()
+            .set_title(crate::language::earlier_folder())
+            .pick_folder()
+            .await
+        else {
+            return Ok(None);
+        };
+        Some(p.path().to_owned())
+    } else {
+        None
+    };
     let choice = {
         let mut choices = OPTIONS.lock().map_err(|_| "busy")?;
         let i = choices
@@ -172,18 +198,6 @@ pub async fn history_open(
             return Ok(None);
         }
     }
-    let path = if matches!(choice.kind, Kind::Compare) {
-        let Some(p) = rfd::AsyncFileDialog::new()
-            .set_title(crate::language::earlier_folder())
-            .pick_folder()
-            .await
-        else {
-            return Ok(None);
-        };
-        Some(p.path().to_owned())
-    } else {
-        None
-    };
     let jobs = jobs.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         if platform::directory(&choice.live)? != choice.identity
@@ -246,7 +260,7 @@ impl History {
                 if path.starts_with(&c.live) || c.live.starts_with(&path) {
                     return Err("history_overlap");
                 }
-                let disk = platform::disk(&path)?;
+                let disk = platform::disk(&path).map_err(|_| "unknown_backup_disk")?;
                 (path, "backup_missing", disk, "compare".into(), None)
             }
             Kind::Snapshot(v) => {

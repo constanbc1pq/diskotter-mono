@@ -9,7 +9,7 @@ use std::{
     process::Command,
 };
 type Result<T> = std::result::Result<T, &'static str>;
-const UNKNOWN: &str = "unknown_disk";
+const UNKNOWN: &str = "unknown_source_disk";
 #[derive(Deserialize)]
 struct Info {
     #[serde(rename = "DeviceIdentifier")]
@@ -18,6 +18,9 @@ struct Info {
     stores: Option<Vec<Store>>,
     #[serde(rename = "MountPoint")]
     mount: String,
+    // Derived from the matched APFS volume, never from user-supplied paths.
+    #[serde(skip)]
+    data_volume: startup::DataVolume,
 }
 #[derive(Deserialize)]
 struct Store {
@@ -141,6 +144,7 @@ fn volumes_and_snapshots_share_a_physical_owner() {
         device: "disk9s1s1".into(),
         stores: Some(vec![store()]),
         mount: "/".into(),
+        data_volume: Default::default(),
     };
     assert_eq!(owner(&info, &list), Ok(7));
     info.device = "disk9s5".into();
@@ -210,6 +214,7 @@ fn mounted(node: &str) -> Result<Info> {
         {
             return Err(UNKNOWN);
         }
+        info.data_volume = startup::data_volume(&data, c);
         info.stores = Some(vec![Store {
             device: name.into(),
         }]);
@@ -557,7 +562,7 @@ impl Authorization {
     }
 }
 mod startup;
-pub use startup::open_startup;
+pub use startup::{history_source, open_startup};
 pub struct Binding {
     startup: Option<startup::Store>,
     permit: Authorization,

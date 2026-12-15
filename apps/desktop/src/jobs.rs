@@ -392,7 +392,7 @@ impl Job {
                 return Ok(b.number);
             }
         }
-        crate::export::disk(&self.path)
+        crate::export::disk(&self.path).map_err(|_| "unknown_source_disk")
     }
     #[cfg(windows)]
     pub fn imaging_id(&self) -> Result<String> {

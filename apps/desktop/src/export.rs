@@ -33,7 +33,7 @@ pub(crate) fn disk(path: &Path) -> Result<u32> {
             return Ok(10000);
         }
     }
-    crate::mac::disk(path)
+    crate::mac::disk(path).map_err(|_| "unknown_disk")
 }
 #[cfg(not(any(windows, target_os = "macos")))]
 pub(crate) fn disk(_: &Path) -> Result<u32> {
