@@ -36,7 +36,7 @@ async function main(){
      }
      console.log(path.relative(root,file),'OK')
    }
-   assert.equal(urls.size,15)
+   assert.equal(urls.size,21)
  }finally{await browser.close()}
 }
 main().catch(e=>{console.error(e);process.exitCode=1})

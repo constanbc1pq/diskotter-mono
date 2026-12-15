@@ -8,7 +8,7 @@ import secrets
 import sys
 from uuid import UUID
 
-INTENTS={'mp4-check','wont-play','missing-frames','ntfs-deleted','ntfs-format','windows','mac'}
+INTENTS={'mp4-check','wont-play','missing-frames','ntfs-deleted','ntfs-format','windows','mac','ntfs-direct','ntfs-recursive','card','hardware','document','photo'}
 STAGES=('visit','start','diagnosed','supported','desktop','preview','paid','saved','settled','refunded')
 DIMENSIONS=('market','channel','intent','version','language')
 

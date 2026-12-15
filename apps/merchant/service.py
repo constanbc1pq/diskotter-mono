@@ -1,4 +1,4 @@
-"""Private Stripe test-mode WSGI adapter. Never starts a listener on import."""
+"""Private Stripe checkout WSGI adapter. Never starts a listener on import."""
 import hashlib
 import hmac
 import json
@@ -36,7 +36,7 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def stripe(key, endpoint, fields=None, token=None):
-    require(key.startswith('sk_test_'))
+    require(key.startswith(('sk_test_', 'sk_live_')))
     headers = {'Authorization': 'Bearer ' + key}
     if token:
         headers['Idempotency-Key'] = token
@@ -46,11 +46,11 @@ def stripe(key, endpoint, fields=None, token=None):
         raw = resp.read(LIMIT+1)
     require(len(raw) <= LIMIT)
     obj = json.loads(raw)
-    require(obj.get('livemode') is False)
+    require(obj.get('livemode') is key.startswith('sk_live_'))
     return obj
 
 
-def signed_event(secret, header, body):
+def signed_event(secret, header, body, live=False):
     require(secret.startswith('whsec_') and 0 < len(body) <= LIMIT and len(header) <= 4096)
     parts = [item.strip().partition('=') for item in header.split(',')]
     stamps = [v for k, _, v in parts if k == 't']
@@ -58,7 +58,7 @@ def signed_event(secret, header, body):
     digest = hmac.digest(secret.encode(), stamps[0].encode() + b'.' + body, 'sha256').hex()
     require(any(hmac.compare_digest(v, digest) for k, _, v in parts if k == 'v1'))
     event = json.loads(body)
-    require(event['livemode'] is False and event['object'] == 'event')
+    require(event['livemode'] is live and event['object'] == 'event')
     return event
 
 
@@ -66,6 +66,13 @@ class Merchant:
     def __init__(self, config, db=DATABASE, bridge=BRIDGE, request=stripe):
         self.db, self.bridge, self.request = db, bridge, request
         self.config = config
+        self.live = config.get('mode','test') == 'pilot'
+        require(config.get('mode','test') in ('test','pilot'))
+        if self.live:
+            require(request is stripe and config.get('pilot_key','').startswith('sk_live_'))
+            self.db = db.with_name('pilot-' + db.name)
+        else:
+            require(config['stripe_test_key'].startswith('sk_test_'))
         self.seed = bytes.fromhex(config['receipt_seed_hex'])
         require(len(self.seed) == 32 and any(self.seed))
         self.db.parent.mkdir(exist_ok=True, mode=0o700)
@@ -74,20 +81,51 @@ class Merchant:
                 local TEXT PRIMARY KEY,task TEXT NOT NULL,remote TEXT UNIQUE,
                 created INTEGER NOT NULL,charge TEXT UNIQUE)''')
 
+            conn.execute('''CREATE TABLE IF NOT EXISTS reviews(
+                local TEXT NOT NULL,reason TEXT NOT NULL,updated INTEGER NOT NULL,
+                closed INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(local,reason))''')
+
+    def accepting(self):
+        if not self.live:
+            return self.config['enable_new_test_orders'] is True
+        return (self.config.get('enable_pilot') is True and
+                self.config.get('paid_gate_reviewed') is True and
+                self.config.get('ntfs_delivery_reviewed') is True)
+
+    def record(self, order, reason):
+        with sqlite3.connect(self.db) as conn:
+            conn.execute('INSERT OR REPLACE INTO reviews VALUES (?,?,?,0)',
+                         (identifier(order), reason, int(time.time())))
+
+    def lookup(self, task):
+        with sqlite3.connect(self.db) as conn:
+            row=conn.execute('SELECT local FROM checkout WHERE task=?',(identifier(task),)).fetchone()
+        require(row is not None)
+        return self.refresh(task, row[0])
+
+    def cancel(self, task, order):
+        state=self.refresh(task, order)
+        if state['state'] != 'Pending':
+            return state
+        with sqlite3.connect(self.db) as conn:
+            sid,=conn.execute('SELECT remote FROM checkout WHERE local=? AND task=?',(order,task)).fetchone()
+        self.api('checkout/sessions/'+sid+'/expire',{},'cancel-'+order)
+        return self.refresh(task, order)
+
     def call(self, action, task, **args):
         command = dict(action=action, task=identifier(task), **args)
-        envelope = dict(seed=list(self.seed), accepting=self.config['enable_new_test_orders'] is True,
+        envelope = dict(seed=list(self.seed), accepting=self.accepting(),
                         command=command)
         proc = subprocess.run([self.bridge, self.db], input=json.dumps(envelope).encode(),
                               capture_output=True, timeout=10, check=True)
         return json.loads(proc.stdout)
 
     def api(self, *args):
-        return self.request(self.config['stripe_test_key'], *args)
+        return self.request(self.config['pilot_key' if self.live else 'stripe_test_key'], *args)
 
     def begin(self, task):
         c = self.config
-        require(c['enable_new_test_orders'] is True and c['stripe_test_key'].startswith('sk_test_')
+        require(self.accepting()
                 and c['stripe_webhook_secret'].startswith('whsec_'))
         origin = c['return_origin']
         require(re.fullmatch(r'https://[a-z0-9.-]+', origin))
@@ -109,14 +147,14 @@ class Merchant:
                 'mode': 'payment', 'client_reference_id': local,
                 'line_items[0][price_data][unit_amount]': result['amount'],
                 'line_items[0][price_data][currency]': result['currency'].lower(),
-                'line_items[0][price_data][product_data][name]': 'DiskOtter test export',
+                'line_items[0][price_data][product_data][name]': 'DiskOtter task export' if self.live else 'DiskOtter test export',
                 'line_items[0][quantity]': 1,
                 'payment_intent_data[metadata][order]': local,
                 'success_url': origin + '/checkout/return/',
                 'cancel_url': origin + '/checkout/cancel/'
             }, 'checkout-' + local)
         sid = checkout['id']
-        require(re.fullmatch(r'cs_test_[a-zA-Z0-9]+', sid) and checkout['client_reference_id'] == local)
+        require(re.fullmatch(r'cs_live_[a-zA-Z0-9]+' if self.live else r'cs_test_[a-zA-Z0-9]+',sid) and checkout['client_reference_id'] == local)
         require(checkout['amount_total'] == result['amount'] and checkout['currency'].upper() == result['currency'])
         with sqlite3.connect(self.db) as con:
             require(con.execute('UPDATE checkout SET remote=? WHERE local=? AND (remote IS NULL OR remote=?)',
@@ -127,11 +165,22 @@ class Merchant:
         return {'order': local, 'checkout': checkout['url'], 'state': 'Pending'}
 
     def refresh(self, task, order):
+        try:
+            return self._refresh(task,order)
+        except (ValueError,KeyError,subprocess.SubprocessError,TypeError):
+            with sqlite3.connect(self.db) as conn:
+                valid=conn.execute('SELECT 1 FROM checkout WHERE local=? AND task=?',
+                                   (identifier(order),identifier(task))).fetchone()
+            if valid:
+                self.record(order,'provider_mismatch')
+            raise
+
+    def _refresh(self, task, order):
         order = identifier(order)
         with sqlite3.connect(self.db) as con:
             sid, = con.execute('SELECT remote FROM checkout WHERE local=? AND task=?',
                                (order, identifier(task))).fetchone()
-        require(re.fullmatch(r'cs_test_[a-zA-Z0-9]+', sid))
+        require(re.fullmatch(r'cs_live_[a-zA-Z0-9]+' if self.live else r'cs_test_[a-zA-Z0-9]+',sid))
         current = self.api('checkout/sessions/' + sid + '?expand[]=payment_intent.latest_charge')
         require(current['id'] == sid and current['client_reference_id'] == order
                 and current['mode'] == 'payment')
@@ -140,13 +189,17 @@ class Merchant:
         state = 'Pending'
         if current['status'] == 'expired':
             state = 'Cancelled'
+        elif (current['status']=='complete' and current['payment_status']=='unpaid'
+              and (current.get('payment_intent') or {}).get('status') in ('requires_payment_method','canceled')):
+            state='Failed'
+            self.record(order,'failed')
         elif current['status'] == 'complete' and current['payment_status'] == 'paid':
             intent = current['payment_intent']
             charge = intent['latest_charge']
             require(intent['status'] == 'succeeded' and intent['metadata']['order'] == order
                     and charge['paid'] is True and charge['captured'] is True
                     and charge['disputed'] is False and charge['currency'] == currency
-                    and charge['amount_captured'] == amount and charge['livemode'] is False
+                    and charge['amount_captured'] == amount and charge['livemode'] is self.live
                     and re.fullmatch(r'ch_[A-Za-z0-9]+', charge['id']))
             if charge['refunded'] is True and charge['amount_refunded'] == amount:
                 state = 'Refunded'
@@ -162,7 +215,7 @@ class Merchant:
                          currency=currency.upper(), event=event, state=state)
 
     def webhook(self, header, body):
-        event = signed_event(self.config['stripe_webhook_secret'], header, body)
+        event = signed_event(self.config['stripe_webhook_secret'], header, body, self.live)
         data = event['data']['object']
         if event['type'] in ('checkout.session.completed', 'checkout.session.expired',
                               'checkout.session.async_payment_succeeded','checkout.session.async_payment_failed'):
@@ -198,12 +251,20 @@ def dispatch(merchant, path, header, body):
         return {'accepted': True}
     require(len(body) <= 512)
     args = json.loads(body)
+    if path == '/lookup':
+        require(set(args)=={'task'})
+        return merchant.lookup(args['task'])
     if path == '/begin':
         require(set(args) == {'task'})
         return merchant.begin(args['task'])
     require(set(args) == {'task','order'})
     task, order = identifier(args['task']), identifier(args['order'])
+    if path == '/cancel':
+        return merchant.cancel(task,order)
     if path == '/confirm-delivered':
+        actual = merchant.refresh(task,order)
+        if actual['state']!='Paid':
+            return actual
         return merchant.call('confirm', task, order=order)
     if path == '/recover':
         return merchant.refresh(task, order)

@@ -55,7 +55,7 @@ function show(report,file){
   result=report
   selected=file
   el('playback').hidden=report.checks.structure!=='structure_readable'
-  el('limits').hidden=el('remux').hidden=file.size>33554432||report.container!=='MP4 / ISO BMFF'
+  el('limits').hidden=el('remux').hidden=!copyEnabled||report.checks.structure!=='structure_readable'||file.size>33554432||report.container!=='MP4 / ISO BMFF'
   if(!el('remux').hidden){
     el('remux').hidden=true
     file.slice(0,48).arrayBuffer().then(b=>{
@@ -158,7 +158,7 @@ document.querySelectorAll('[data-position]').forEach(button=>button.onclick=()=>
   if(Number.isFinite(v.duration))v.currentTime=v.duration*Number(button.dataset.position)
 })
 el('remux').onclick=()=>{
-  if(!selected||remuxJob||selected.size>33554432)return
+  if(!copyEnabled||result?.checks.structure!=='structure_readable'||!selected||remuxJob||selected.size>33554432)return
   const src=selected
   const url=URL.createObjectURL(new Blob([workerSource],{type:'text/javascript'}))
   const fail=()=>{el('media-state').textContent=t('Cannot safely move this index. The original copy is unchanged.','该文件不满足索引前移条件，原文件保持不变。')}

@@ -24,6 +24,8 @@ def run(scratch):
         if path=='checkout/sessions':
             current['client_reference_id']=fields['client_reference_id']
             assert token=='checkout-'+current['client_reference_id']
+        if path.endswith('/expire'):
+            current.update(status='expired')
         if path=='refunds':
             assert fields=={'charge':charge['id']}
             charge.update(refunded=True,amount_refunded=2900)
@@ -63,6 +65,19 @@ def run(scratch):
             pass
     for _ in range(2):
         assert dispatch(app,'/webhook',header,data)['accepted']
+    from support import operate as service
+    assert dispatch(instance(),'/lookup','',json.dumps({'task':task}).encode())['state']=='Paid'
+    current.update(amount_total=999)
+    try:
+        instance().refresh(task,order)
+        raise AssertionError('wrong price')
+    except ValueError:
+        pass
+    assert service(app,'queue')[0]['reason']=='provider_mismatch'
+    current.update(amount_total=2900)
+    dest=scratch/'reissue.json'
+    service(app,'reissue',order,dest)
+    assert json.loads(dest.read_bytes())==app.refresh(task,order)['receipt']
     config['enable_new_test_orders']=False
     args=json.dumps(dict(order=order,task=task)).encode()
     old=dispatch(instance(),'/recover','',args)
@@ -96,6 +111,16 @@ def run(scratch):
     charge.update(refunded=False,amount_refunded=0)
     dispatch(app,'/webhook',header,data)
     assert dispatch(instance(),'/recover','',args)['state']=='Refunded'
+    config['enable_new_test_orders']=True
+    for case in ('cancel','failure'):
+        current.update(status='open',payment_status='unpaid',id='cs_test_'+case)
+        new_task=str(uuid.uuid4())
+        new_order=app.begin(new_task)['order']
+        if case=='cancel':
+            assert dispatch(app,'/cancel','',json.dumps(dict(task=new_task,order=new_order)).encode())['state']=='Cancelled'
+        else:
+            current.update(status='complete',payment_intent=dict(status='requires_payment_method'))
+            assert app.refresh(new_task,new_order)['state']=='Failed'
     print('Local checkout, replay, restart, delivery, disable and refund passed. Provider simulated.')
 
 

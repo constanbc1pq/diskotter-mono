@@ -15,12 +15,14 @@ with tempfile.TemporaryDirectory() as temp:
     tmp=Path(temp)
     (tmp/'config').mkdir()
     (tmp/'config/public.json').write_text(json.dumps({'website_origin':origin}))
+    (tmp/'apps/desktop').mkdir(parents=True)
+    shutil.copyfile(source.parent/'desktop/tauri.conf.json',tmp/'apps/desktop/tauri.conf.json')
     web=tmp/'apps/web'
     shutil.copytree(source,web,ignore=shutil.ignore_patterns('node_modules'))
     subprocess.run([sys.executable,web/'build.py'],check=True)
     dist=web/'dist'
     urls={loc.text for loc in ET.parse(dist/'sitemap.xml').iterfind('.//{*}loc')}
-    assert len(urls)==15 and origin+'/' in urls
+    assert len(urls)==21 and origin+'/' in urls
     for url in urls:
         assert url.startswith(origin+'/') and url.endswith('/')
         html=(dist/url[len(origin)+1:]/'index.html').read_text()
@@ -34,4 +36,4 @@ with tempfile.TemporaryDirectory() as temp:
     for name in ('return','cancel'):
         assert 'noindex' in (dist/'checkout'/name/'index.html').read_text()
     assert origin+'/sitemap.xml' in (dist/'robots.txt').read_text()
-    print('15 canonical pages, local links and locales consistent. Checkout pages excluded.')
+    print('21 canonical pages, local links and locales consistent. Checkout pages excluded.')

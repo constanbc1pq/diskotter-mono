@@ -1,9 +1,13 @@
 """Generate self-contained bilingual pages and optional public crawl metadata."""
-import base64, hashlib, json, re, subprocess
+import html, base64, hashlib, json, re, subprocess
 from pathlib import Path
 root=Path(__file__).resolve().parent
 dist=root/'dist'
-origin=json.loads((root.parents[1]/'config/public.json').read_text())['website_origin']
+config=json.loads((root.parents[1]/'config/public.json').read_text())
+origin=config['website_origin']
+version=json.loads((root.parent/'desktop/tauri.conf.json').read_text())['version']
+assert re.fullmatch(r'\d+\.\d+\.\d+',version)
+copy_enabled=config.get('web_copy_enabled') is True
 if origin and not re.fullmatch(r'https://(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,63}',origin):
     raise ValueError("Expected a bare HTTPS origin")
 def address(lang,target):
@@ -14,12 +18,16 @@ def text(name):return (root/name).read_text()
 sample=dist/'demo.mp4'
 subprocess.run(['ffmpeg','-nostdin','-loglevel','error','-y','-f','lavfi','-i','testsrc2=size=160x90:rate=10','-t','1','-c:v','libx264','-threads:v','1','-pix_fmt','yuv420p',sample],check=True)
 worker=text('dist/classic/diskotter_wasm.js')+'\nconst WASM_BYTES="'+encode((dist/'engine/diskotter_wasm_bg.wasm').read_bytes())+'"\n'+text('worker.js')
-script='const workerSource='+json.dumps(worker)+'\nconst sample="'+encode(sample.read_bytes())+'"\n'+text('checker.js')
+script='const copyEnabled='+json.dumps(copy_enabled)+';const workerSource='+json.dumps(worker)+'\nconst sample="'+encode(sample.read_bytes())+'"\n'+text('checker.js')
 assert '</script' not in script.lower()
 style=text('style.css')
 tools='tools/mp4-check'
 guides='guides/recovered-mp4-wont-play'
 articles={guides:'guide.html','guides/recover-deleted-files-ntfs':'deleted.html','guides/ntfs-quick-format-recovery':'format.html','guides/windows-recovery':'windows.html','guides/mac-recovery':'mac.html','guides/mp4-missing-frames':'case.html'}
+more={'guides/ntfs-folder-recovery':('folder.html','[[Folder recovery|指定文件夹]]'),
+      'guides/where-to-start':('method.html','[[Where to start|从哪里开始]]'),
+      'guides/preview-support':('pilot.html','[[Pricing &amp; support|价格与支持]]')}
+articles.update({k:v[0] for k,v in more.items()})
 def page(lang,target):
     guide=target!=tools
     def localize(template):
@@ -29,11 +37,28 @@ def page(lang,target):
     content=localize(text(articles[target] if guide else 'tool.html'))
     title,desc,nav,body=content.split('\n',3)
     links={tools:'[[MP4 checker|MP4 检测]]',guides:'[[Video won’t play|视频打不开]]','guides/recover-deleted-files-ntfs':'[[Deleted files|误删文件]]','guides/ntfs-quick-format-recovery':'[[Quick format|快速格式化]]','guides/windows-recovery':'[[Windows preview|Windows 预览版]]','guides/mac-recovery':'[[Mac recovery|Mac 恢复]]','guides/mp4-missing-frames':'[[Missing frames|视频缺帧案例]]'}
+    links.update({k:v[1] for k,v in more.items()})
+    if target=='guides/preview-support':
+        contacts=[]
+        for key,label in [('support_url','[[Contact support|联系支持]]'),('feedback_url','[[Volunteer for testing|参与试用]]')]:
+            url=config.get(key,'')
+            if not url:continue
+            if not re.fullmatch(r'https://[a-z0-9.-]+(?:/[A-Za-z0-9_/-]*)?',url):
+                raise ValueError('Invalid public support URL')
+            contacts.append(f'<a rel="noreferrer" href="{html.escape(url)}">{localize(label)}</a>')
+        body=body.replace('<div id="contacts"></div>','<nav class="related">'+(' '.join(contacts) or localize('[[Public sign-up is closed.|公开招募尚未开放。]]'))+'</nav>')
+    if target=='guides/mp4-missing-frames' and all((dist/n).is_file() for n in ('example.mp4','broken.mp4')):
+        for name,label in [('example','[[Demo · Check a copy|演示 · 检查副本]]'),('broken','[[Demo · Missing index|演示 · 缺失索引]]')]:
+            body+=f'<h2>{localize(label)}</h2><video controls muted playsinline preload="none" src="../../../{name}.mp4"></video>'
     body+='<nav class="related">'+''.join(f'<a href="../../{key}/index.html">{localize(label)}</a>' for key,label in links.items() if key!=target)+'</nav>'
     if origin:
         body=body.replace('/index.html"', '/"')
     js='' if guide else script
+    if target=='guides/preview-support':
+        js='const desktopVersion='+json.dumps(version)+';\n'+text('pilot.js')
     csp=f"default-src 'none'; script-src 'sha256-{digest(js)}' 'wasm-unsafe-eval'; worker-src blob:; media-src blob:; style-src 'sha256-{digest(style)}'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'"
+    if target=='guides/mp4-missing-frames':
+        csp=csp.replace('media-src blob:',"media-src 'self'")
     out=dist/lang/target/'index.html'
     out.parent.mkdir(parents=True,exist_ok=True)
     metadata=f'<link rel="canonical" href="{address(lang,target)}">' if origin else '<meta name="robots" content="noindex">'
@@ -61,13 +86,13 @@ def static_page(name,meta,heading,body):
 links=''
 for lang,title,video,win,mac in [('en','English','Check a video','Windows recovery','Mac recovery'),('zh','简体中文','检查视频副本','Windows 误删与快格','Mac 备份与镜像恢复')]:
     links+=f'<section lang="{lang}"><h2>{title}</h2><nav class="related">'
-    for key,label in [(tools,video),('guides/windows-recovery',win),('guides/mac-recovery',mac)]:
+    for key,label in [('guides/where-to-start','Where to start' if lang=='en' else '从哪里开始'),(tools,video),('guides/windows-recovery',win),('guides/mac-recovery',mac)]:
         links+=f'<a href="{lang}/{key}/{suffix}">{label}</a>'
     links+='</nav></section>'
 (dist/'index.html').write_text(static_page('Local video and disk recovery tools',home_meta+
     '<meta name="description" content="Choose a local video check or read the Windows and Mac recovery guides in English or Chinese.">',
     'Check a video or find lost files',links))
-for key,label,info in [('return','Test checkout returned','Refresh the test order in the original client to verify payment. This page cannot confirm payment or file delivery.'),
+for key,label,info in [('return','Checkout returned','Refresh the order in the original client to verify payment. This page cannot confirm payment or file delivery.'),
                        ('cancel','Checkout closed','Your original files and saved copies are unchanged. Reopen the same task to check its status before trying again.')]:
     folder=dist/'checkout'/key
     folder.mkdir(parents=True,exist_ok=True)

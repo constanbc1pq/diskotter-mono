@@ -4,5 +4,10 @@
   "receipt_seed_hex": "",
   "return_origin": "",
   "enable_new_test_orders": false,
-  "quote": "Usd29"
+  "quote": "Usd29",
+  "mode": "test",
+  "pilot_key": "",
+  "enable_pilot": false,
+  "paid_gate_reviewed": false,
+  "ntfs_delivery_reviewed": false
 }

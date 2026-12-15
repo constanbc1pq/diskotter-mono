@@ -4,3 +4,7 @@
 
 .related{display:flex;gap:14px 28px;flex-wrap:wrap;border-top:1px solid #cbded4;padding:24px 0;line-height:1.55;font-size:15px}
 article li{margin:12px 0}article ul{padding-left:20px}
+
+.survey{display:grid;gap:1em;background:#f2f8f5;padding:1.1em;border-radius:14px}
+.survey select{padding:.55em;max-width:100%;border-radius:7px;color:inherit;background:white;border:1px solid #88afa6}
+main>video{width:100%;border-radius:14px;background:#102d2a}
