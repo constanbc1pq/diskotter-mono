@@ -15,5 +15,10 @@
   "disabled_configurations": [],
   "web_copy_enabled": true,
   "feedback_url": "",
-  "rollout_percent": 0
+  "rollout_percent": 0,
+  "mac_purchase_enabled": false,
+  "mac_approved_configurations": [],
+  "mac_export_policy": "preview",
+  "apple_signing_identity": "",
+  "apple_notary_profile": ""
 }

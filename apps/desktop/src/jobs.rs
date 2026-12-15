@@ -15,6 +15,10 @@ type Result<T> = std::result::Result<T, &'static str>;
 #[derive(Clone, Copy, Serialize, Deserialize, Debug, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub enum Mode {
+    Apple,
+    Research,
+    Anonymous,
+    Logical,
     Video,
     Imaging,
     Fragments,
@@ -56,7 +60,11 @@ pub struct Selection {
 }
 #[cfg(windows)]
 use crate::live::Binding;
+#[cfg(target_os = "macos")]
+mod apple;
 pub struct Job {
+    #[cfg(target_os = "macos")]
+    mac: apple::State,
     #[cfg(windows)]
     binding: Option<Binding>,
     id: String,
@@ -76,7 +84,10 @@ pub struct Job {
 pub struct Jobs(Arc<Mutex<Option<Arc<Job>>>>);
 impl Jobs {
     pub fn open(&self, mode: Mode, path: &Path) -> Result<Ticket> {
-        if mode == Mode::Imaging {
+        if matches!(mode, Mode::Imaging | Mode::Logical)
+            || (!cfg!(target_os = "macos")
+                && matches!(mode, Mode::Apple | Mode::Research | Mode::Anonymous))
+        {
             return Err("invalid_mode");
         }
         let image = Image::open(path).map_err(|_| "regular_file_required")?;
@@ -104,6 +115,8 @@ impl Jobs {
             image: Arc::new(image),
             #[cfg(windows)]
             binding: None,
+            #[cfg(target_os = "macos")]
+            mac: Default::default(),
             scope: OnceLock::new(),
             choices: OnceLock::new(),
             path: path.canonicalize().map_err(|_| "read_error")?,
@@ -160,6 +173,8 @@ impl Jobs {
             path,
             binding: Some(binding),
             results: Mutex::new(None),
+            #[cfg(target_os = "macos")]
+            mac: Default::default(),
             scope: OnceLock::new(),
             choices: OnceLock::new(),
             stopped: false.into(),
@@ -201,6 +216,8 @@ impl Jobs {
             binding: prev.binding.clone(),
             path: prev.path.clone(),
             results: Mutex::new(None),
+            #[cfg(target_os = "macos")]
+            mac: Default::default(),
             scope: OnceLock::new(),
             choices: OnceLock::from(choices),
             stopped: false.into(),
@@ -227,6 +244,10 @@ impl Jobs {
             .filter(|job| job.id == id)
             .ok_or("stale_handle")?;
         job.stopped.store(true, Ordering::Release);
+        #[cfg(target_os = "macos")]
+        if let Some(b) = &job.mac.external {
+            b.close()
+        }
         *jobs = None;
         Ok(())
     }
@@ -244,6 +265,8 @@ impl Job {
         if let Some(binding) = &self.binding {
             binding.confirm(&self.path)?;
         }
+        #[cfg(target_os = "macos")]
+        self.confirm_mac()?;
         self.check()
     }
     pub(crate) fn batch_key(&self, layout: &Layout, items: &[usize]) -> Result<String> {
@@ -254,7 +277,12 @@ impl Job {
         let mut hash = Sha256::new();
         hash.update(b"DiskOtter/verified-output/v1");
         hash.update(self.len().to_le_bytes());
-        if self.mode == Mode::Folder {
+        #[cfg(target_os = "macos")]
+        if let Some(key) = self.mac.key.get() {
+            self.confirm_source()?;
+            hash.update(key);
+        }
+        if self.scope.get().is_some() || self.mode == Mode::Folder {
             let (reference, path, recursive) = self.scope.get().ok_or("invalid_scope")?;
             hash.update(b"folder/v1");
             hash.update(reference.to_le_bytes());
@@ -296,6 +324,15 @@ impl Job {
         if let Some(b) = &self.binding {
             return Ok(b.disk.number);
         }
+        #[cfg(target_os = "macos")]
+        {
+            if let Some(b) = &self.mac.external {
+                return Ok(b.number());
+            }
+            if let Some(b) = &self.mac.logical {
+                return Ok(b.number);
+            }
+        }
         crate::export::disk(&self.path)
     }
     #[cfg(windows)]
@@ -317,6 +354,15 @@ impl Job {
         #[cfg(windows)]
         if self.binding.is_some() {
             return "physical";
+        }
+        #[cfg(target_os = "macos")]
+        {
+            if self.mac.external.is_some() {
+                return "physical";
+            }
+            if self.mac.logical.is_some() {
+                return "logical";
+            }
         }
         "image"
     }
@@ -418,7 +464,11 @@ impl Job {
         Ok((found, 0))
     }
     pub fn run(&self, scope: Option<Selection>) -> Result<Outcome> {
-        if self.mode == Mode::Imaging || scope.is_some() != (self.mode == Mode::Folder) {
+        if matches!(
+            self.mode,
+            Mode::Apple | Mode::Research | Mode::Anonymous | Mode::Logical | Mode::Imaging
+        ) || scope.is_some() != (self.mode == Mode::Folder)
+        {
             return Err("invalid_scope");
         }
         self.check()?;

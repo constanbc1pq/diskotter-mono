@@ -26,14 +26,17 @@ const DELIVERED: &str = "export-completed.json";
 pub struct Settings {
     pub export_policy: String,
     purchase_enabled: bool,
+    mac_export_policy: String,
+    mac_approved_configurations: Vec<String>,
+    mac_purchase_enabled: bool,
     checkout_mode: String,
     receipt_verification_key_hex: String,
     checkout_origin: String,
     approved_configurations: Vec<String>,
     disabled_configurations: Vec<String>,
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     pub disabled_buses: Vec<String>,
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     pub disabled_models: Vec<String>,
     support_url: String,
     feedback_url: String,
@@ -73,17 +76,30 @@ fn origin() -> Result<String> {
     }
     Ok(s.clone())
 }
+fn export_policy() -> &'static str {
+    if cfg!(target_os = "macos") {
+        &settings().mac_export_policy
+    } else {
+        &settings().export_policy
+    }
+}
+pub fn preview() -> bool {
+    export_policy() == "preview"
+}
 fn enabled() -> bool {
     let s = settings();
-    s.purchase_enabled
-        && matches!(s.checkout_mode.as_str(), "pilot" | "test")
-        && s.export_policy == "licensed"
+    (if cfg!(target_os = "macos") {
+        s.mac_purchase_enabled
+    } else {
+        s.purchase_enabled
+    }) && matches!(s.checkout_mode.as_str(), "pilot" | "test")
+        && export_policy() == "licensed"
         && key().is_ok()
         && origin().is_ok()
 }
 pub fn public() -> Value {
     let s = settings();
-    json!({"preview":s.export_policy=="preview","can_buy":enabled(),"can_retry":key().is_ok(),
+    json!({"mac":cfg!(target_os="macos"),"preview":preview(),"can_buy":enabled(),"can_retry":key().is_ok(),
  "pilot":s.checkout_mode=="pilot","support":s.support_url,"feedback":s.feedback_url,"version":env!("CARGO_PKG_VERSION")})
 }
 impl Workspace {
@@ -157,6 +173,10 @@ pub(crate) fn save_hint(job: &Job, layout: usize, items: &[usize], ws: &Workspac
     Ok(())
 }
 fn configuration(job: &Job) -> &'static str {
+    #[cfg(target_os = "macos")]
+    if let Some(class) = job.mac_class() {
+        return class;
+    }
     match job.mode {
         Mode::Folder if job.scope.get().is_some_and(|s| s.2) => "ntfs_recursive",
         Mode::Folder => "ntfs_direct",
@@ -170,7 +190,20 @@ fn inspect(job: &Job, layout: usize, items: &[usize], ws: &Workspace) -> Result<
     let results = job.results()?;
     let group = &results[layout];
     let policy = settings();
-    let class = configuration(job);
+    let base = configuration(job);
+    let mac_class;
+    let class = if cfg!(target_os = "macos") {
+        let prefix = if base.starts_with("mac_") { "" } else { "mac_" };
+        let scope = match job.scope.get() {
+            Some((_, _, true)) => "recursive",
+            Some(_) => "direct",
+            _ => "volume",
+        };
+        mac_class = format!("{prefix}{base}/{}/{scope}", job.input_type());
+        mac_class.as_str()
+    } else {
+        base
+    };
     let mut total = 0u64;
     let mut safe = !group.limited;
     let mut rows = Vec::new();
@@ -238,7 +271,12 @@ fn inspect(job: &Job, layout: usize, items: &[usize], ws: &Workspace) -> Result<
         } else {
             class.to_string()
         };
-        let approved = policy.approved_configurations.contains(&profile)
+        let approved = (if cfg!(target_os = "macos") {
+            &policy.mac_approved_configurations
+        } else {
+            &policy.approved_configurations
+        })
+        .contains(&profile)
             && !policy
                 .disabled_configurations
                 .iter()
@@ -247,6 +285,8 @@ fn inspect(job: &Job, layout: usize, items: &[usize], ws: &Workspace) -> Result<
             f.origin,
             "deleted_record"
                 | "recycle_pair"
+                | "apfs_snapshot_deleted"
+                | "apfs_snapshot_version"
                 | "prior_layout"
                 | "fat32_live"
                 | "exfat_live"

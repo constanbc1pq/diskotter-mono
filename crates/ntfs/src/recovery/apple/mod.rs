@@ -53,7 +53,7 @@ pub struct View {
     #[serde(skip)]
     records: Vec<Item>,
     #[serde(skip)]
-    anchors: Vec<(u64, [u8; 32])>,
+    anchors: Vec<(u64, usize, [u8; 32])>,
 }
 struct Item {
     id: u64,
@@ -125,11 +125,12 @@ impl View {
         self.withheld += 1
     }
     fn bind(&mut self, offset: u64, b: &[u8]) {
-        self.anchors.push((offset, Sha256::digest(b).into()))
+        self.anchors
+            .push((offset, b.len(), Sha256::digest(b).into()))
     }
     pub fn verify(&self, src: &dyn Source) -> Result<()> {
-        for (off, expected) in &self.anchors {
-            let raw = self.region.read(src, *off, self.block as usize)?;
+        for (off, len, expected) in &self.anchors {
+            let raw = self.region.read(src, *off, *len)?;
             if <[u8; 32]>::from(Sha256::digest(raw)) != *expected {
                 return Err(Bad);
             }
@@ -138,7 +139,8 @@ impl View {
     }
     pub fn identity(&self) -> String {
         let mut h = Sha256::new();
-        for (offset, hash) in &self.anchors {
+        for (offset, len, hash) in &self.anchors {
+            h.update((*len as u64).to_le_bytes());
             h.update(offset.to_le_bytes());
             h.update(hash)
         }
@@ -290,21 +292,30 @@ impl Catalog {
         research: bool,
     ) -> Result<Self> {
         let mut out = Self::default();
-        let slices = if regions.is_empty() {
-            partitions::discover(src, research)?
+        let slices = if research {
+            if !regions.is_empty() || volume.is_some() {
+                return Err(Unsupported);
+            }
+            partitions::research(src)?
         } else {
-            regions.to_vec()
+            let parts = if regions.is_empty() {
+                partitions::discover(src)?
+            } else {
+                regions.to_vec()
+            };
+            parts.into_iter().map(|r| (r, 0)).collect()
         };
         if slices.len() > 128 {
             return Err(Limit);
         }
-        for slice in slices {
+        for (slice, anchor) in slices {
             if slice.bytes < 2048 || slice.start.checked_add(slice.bytes).ok_or(Bad)? > src.len() {
                 return Err(Bad);
             }
-            let header = slice.read(src, 0, 2048)?;
+            let start = out.views.len();
+            let header = slice.read(src, anchor, 2048)?;
             let result = if header.get(32..36) == Some(b"NXSB") {
-                apfs::views(src, slice, volume, research, &mut out)
+                apfs::views(src, slice, volume, research, anchor, &mut out)
             } else if research || volume.is_some() {
                 Err(Unsupported)
             } else if matches!(&header[1024..1026], b"H+" | b"HX") {
@@ -314,7 +325,10 @@ impl Catalog {
             };
             match result {
                 Err(Source(e)) => return Err(Source(e)),
-                Err(e) => out.skipped.push(format!("Offset {} · {e:?}", slice.start)),
+                Err(e) => {
+                    out.views.truncate(start);
+                    out.skipped.push(format!("Offset {} · {e:?}", slice.start))
+                }
                 _ => {}
             }
             if out.views.len() > 128 {
@@ -366,4 +380,46 @@ impl Catalog {
         v.verify(src)?;
         Partition::open(src, v.region.start, v.region.bytes)?.formatted()
     }
+}
+
+/// The caller maps only existing, explicitly selected plaintext files into this source.
+pub fn logical(
+    src: &dyn Source,
+    entries: Vec<(String, u64, u64)>,
+    skipped: usize,
+) -> Result<Layout> {
+    let mut v = View::new(
+        Region {
+            start: 0,
+            bytes: src.len(),
+        },
+        "Logical",
+        "copy",
+        1,
+    );
+    v.withheld = skipped;
+    for (i, (path, off, len)) in entries.into_iter().enumerate() {
+        v.region.abs(off, len)?;
+        if path.split('/').any(|s| !valid(s)) {
+            v.risk("invalid_name");
+            continue;
+        }
+        v.records.push(Item {
+            id: i as u64,
+            parent: 0,
+            created: 0,
+            modified: 0,
+            path,
+            parts: vec![Run { off, len }],
+            origin: "authorized_plaintext_copy",
+        })
+    }
+    v.scan(src, None, false)
+}
+pub fn anonymous(src: &dyn Source) -> Result<Layout> {
+    let parts = partitions::discover(src)?;
+    let [r] = parts.as_slice() else {
+        return Err(Unsupported);
+    };
+    apfs::anonymous(src, *r)
 }

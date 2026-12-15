@@ -368,10 +368,14 @@ fn names_are_single_components() {
 
 /// A .partial is the checkpoint. Never skip over an unknown sector or use
 /// a length alone as proof that a pre-existing prefix belongs to the source.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 pub fn image(job: &Job, dir: &Path) -> Result<String> {
     use diskotter_source::{Source, MAX_WINDOW};
-    use std::{fs::OpenOptions, os::windows::fs::OpenOptionsExt};
+    use std::fs::OpenOptions;
+    #[cfg(target_os = "macos")]
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    #[cfg(windows)]
+    use std::os::windows::fs::OpenOptionsExt;
     let stamp = job.imaging_id()?;
     let target = dir.canonicalize().map_err(|_| "invalid_folder")?;
     let dest = disk(dir)?;
@@ -389,15 +393,36 @@ pub fn image(job: &Job, dir: &Path) -> Result<String> {
     if resume && disk(&part)? != dest {
         return Err("unknown_disk");
     }
-    let mut file = OpenOptions::new()
-        .read(true)
-        .append(true)
-        .create_new(!resume)
-        .custom_flags(0x00200000)
-        .share_mode(0)
-        .open(&part)
-        .map_err(|_| "cannot_create")?;
+    let mut opts = OpenOptions::new();
+    opts.read(true).append(true).create_new(!resume);
+    #[cfg(windows)]
+    opts.custom_flags(0x00200000).share_mode(0);
+    #[cfg(target_os = "macos")]
+    opts.mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    let mut file = opts.open(&part).map_err(|_| "cannot_create")?;
+    #[cfg(windows)]
     diskotter_winread::regular_unique(&file)?;
+    #[cfg(target_os = "macos")]
+    let verify_output = |file: &std::fs::File| -> Result<()> {
+        let meta = file.metadata().map_err(|_| "invalid_folder")?;
+        let node = std::fs::symlink_metadata(&part).map_err(|_| "invalid_folder")?;
+        if !meta.is_file()
+            || meta.nlink() != 1
+            || meta.ino() != node.ino()
+            || meta.dev() != node.dev()
+            || disk(&part)? != dest
+        {
+            return Err("invalid_folder");
+        }
+        Ok(())
+    };
+    #[cfg(target_os = "macos")]
+    {
+        fs2::FileExt::try_lock_exclusive(&file).map_err(|_| "busy")?;
+        verify_output(&file)?;
+    }
+
     let prior = file.metadata().map_err(|_| "invalid_folder")?.len();
     let len = job.len();
     if prior > len {
@@ -508,8 +533,16 @@ pub fn image(job: &Job, dir: &Path) -> Result<String> {
     if disk(&target)? != dest {
         return Err("unknown_disk");
     }
-    drop(file);
-    diskotter_winread::finish_image(&part, &done)?;
+    #[cfg(windows)]
+    {
+        drop(file);
+        diskotter_winread::finish_image(&part, &done)?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        verify_output(&file)?;
+        diskotter_macread::finish_image(&part, &done)?;
+    }
     if record("complete", len, 0, Some(format!("{digest:x}"))).is_err() {
         return Ok(format!(
             "{name}.img · SHA-256 {digest:x} · Final map update unavailable"

@@ -25,3 +25,5 @@ diskotter-winread = { path = "../../crates/winread" }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 plist = "1"
+diskotter-macread = {path="../../crates/macread"}
+libc="0.2"

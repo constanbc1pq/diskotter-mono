@@ -4,13 +4,25 @@ fn main() {
     let mut args = env::args_os().skip(1);
     let action = args.next().unwrap_or_default();
     let path = args.next();
-    if matches!(action.to_str(), Some("mac-list" | "mac-scan" | "mac-lost")) {
+    if matches!(
+        action.to_str(),
+        Some("mac-list" | "mac-scan" | "mac-lost" | "mac-research" | "mac-deep")
+    ) {
         let src = path
             .and_then(|p| Image::open(p).ok())
             .unwrap_or_else(|| exit(2));
-        let views =
-            diskotter_ntfs::recovery::apple::Catalog::open(&src, &[], None, action == "mac-lost")
-                .unwrap_or_else(|_| exit(1));
+        if action == "mac-deep" {
+            let data = diskotter_ntfs::recovery::apple::anonymous(&src).unwrap_or_else(|_| exit(1));
+            println!("{}", serde_json::to_string(&data).unwrap());
+            return;
+        }
+        let views = diskotter_ntfs::recovery::apple::Catalog::open(
+            &src,
+            &[],
+            None,
+            action == "mac-lost" || action == "mac-research",
+        )
+        .unwrap_or_else(|_| exit(1));
         if action == "mac-list" || action == "mac-lost" {
             println!("{}", serde_json::to_string(&views).unwrap());
         } else {

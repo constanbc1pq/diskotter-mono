@@ -89,7 +89,7 @@ def create(sensitive=True,shot=True,second=False):
             rows.extend([inode(3,6,True),edge(3,6,'Gone',True,sensitive)])
         specs=[(3,20,'before.txt' if old else 'renamed.txt',80),(5,21,'outside.txt',81)]
         if old:
-            specs.extend([(3,22,'one.txt',82),(4,23,'楼.txt',83),(6,24,'lost.txt',84),(3,25,'overwritten.txt',85)])
+            specs.extend([(3,22,'one.txt',82),(4,23,'楼.txt',83),(6,24,'lost.txt',84),(3,25,'overwritten.txt',86 if shot else 85)])
         else:
             specs.append((5,26,'reused.txt',85))
         for parent,id,name,address in specs:
@@ -114,7 +114,7 @@ def create(sensitive=True,shot=True,second=False):
     block(7,sm)
     cib=obj(8,20,0x40000007)
     used=set(range(80))|{80,81,85}
-    if shot:used|={82,83,84}
+    if shot:used|={82,83,84,86}
     put(cib,36,'IQQIIQ',1,20,0,256,256-len(used),9)
     block(8,cib)
     for i in used:disk[9*U+i//8]|=1<<(i%8)

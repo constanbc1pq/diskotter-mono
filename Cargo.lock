@@ -189,6 +189,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "diskotter-macread"
+version = "0.1.0"
+dependencies = [
+ "diskotter-source",
+ "libc",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "diskotter-ntfs"
 version = "0.1.0"
 dependencies = [

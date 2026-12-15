@@ -1,15 +1,42 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>DiskOtter · Read-only workspace</title><link rel="stylesheet" href="main.css"></head>
 <body><header><strong>DiskOtter</strong><span>Local workspace &nbsp; / &nbsp; Read only</span></header>
-<main><aside><small>INPUT TYPE</small>
+<main><aside><div id="mac-nav" hidden><small>MAC RECOVERY</small><button data-mode="apple">Disks &amp; folders</button><button data-mode="logical">Backup copies</button><button data-mode="anonymous">Deep search</button><button data-mode="research">Lost APFS volumes</button></div><small>INPUT TYPE</small>
 <button data-mode="video" aria-pressed="true">Video copy</button><button data-mode="card">Cards &amp; imaging</button>
 <button data-mode="fragments">Video fragments</button><small>NTFS RECOVERY</small><button data-mode="folder">Scan a folder</button><button data-mode="deleted">Deleted files</button><button data-mode="formatted">Quick format</button>
 <p>For unstable drives, stop repeated reads. Work on a separate image or copy.</p><small>WORKSPACE</small><button id="open-task">Resume a task</button><details><summary>Support &amp; version</summary><p id="version"></p><p>Keep your source safe. Include only the error code and order number in support requests. Never send your files or task folder.</p><p id="support"></p></details></aside>
 <section><small>DISKOTTER &nbsp; / &nbsp; DIAGNOSTICS</small><h1 id="heading">Check a video copy</h1>
 <p id="help"></p>
+<details id="mac-help" hidden><summary>Before scanning · 先看恢复路径</summary>
+<p>Check Trash and Put Back first. After emptying Trash or direct deletion, stop new writes. Check Time Machine or an existing snapshot. For Desktop, Documents and Downloads on the startup disk use a readable backup folder. Live startup disk scanning is disabled.</p>
+<p>先查废纸篓。已清空或直接删除时，暂停新写入并查看已有快照或 Time Machine。桌面、文稿及下载目录常在启动盘上，请从可读备份另存，在线启动盘禁止原始扫描。</p>
+<p>Check iCloud Recently Deleted for cloud files. Local placeholders are skipped. Unlock encrypted data in macOS first, then select readable files under Backup copies. Never enter a key here. Stop on noise, disconnects or read errors.</p>
+<p>云文件先查 iCloud 最近删除。本地占位文件会跳过。加密盘请先用系统解锁，再选 Backup copies。勿向本软件提供密钥。异响、反复掉线或读错时立即停止。</p>
+</details>
 <p id="instructions" hidden></p><div class="box"><div id="status" role="status">Ready</div><progress hidden id="progress" max="100"></progress>
 <div id="source" hidden></div>
 <div id="report"></div><button id="open-image" hidden>Open the verified image</button>
+<div id="mac-panel" hidden>
+<div id="mac-devices">
+<div class="m-line"><button class="primary" id="mac-finder">Choose Finder folder</button><button id="mac-list">Refresh disks</button></div>
+<label for="mac-drive">External disk, partition or APFS volume</label>
+<select id="mac-drive"></select>
+<div class="m-line"><button id="mac-open">Read volumes</button><label><input id="mac-image" type="checkbox"> Create or resume a full image</label></div>
+<details><summary>Read-only service · 只读权限</summary><p>Use the signed reader only when ordinary access fails. In an unsigned preview, use a readable image if macOS denies access. Do not disable system protection.</p>
+<button id="mac-check">Status</button><button id="mac-install">Enable</button><button id="mac-remove">Revoke</button><p id="mac-service" role="status"></p></details>
+</div>
+<div id="mac-scope" hidden>
+<label for="mac-view">Volume and version · 卷与历史版本</label><select id="mac-view"></select>
+<p id="mac-risk"></p>
+<label for="mac-query">Original or deleted folder · 原目录或已删除目录</label>
+<input type="search" id="mac-query" placeholder="Find by path" autocomplete="off">
+<select id="mac-dir" aria-label="Folder scope"></select>
+<label class="include"><input id="mac-recursive" type="checkbox" checked> Include subfolders · 包含子目录</label>
+<label id="mac-quick" hidden><input type="checkbox" id="mac-format"> NTFS quick format · earlier layouts only</label>
+<button class="primary" id="mac-search">Scan this selection</button></div>
+<label id="mac-copy" hidden><input id="mac-deep" type="checkbox" checked> Include subfolders · 包含子目录</label>
+<button id="mac-change" hidden>Change version or folder</button>
+<button id="mac-close" hidden>End access</button></div>
 <div id="drives" hidden>
 <label id="disk-label" for="disk">Physical disk or partition</label>
 <select id="disk"><option value="">Refresh to find eligible drives</option></select>
@@ -31,7 +58,7 @@
 <button id="cancel" hidden>Cancel</button></div>
 <div class="box" id="files" hidden>
 <label>Record set <select id="layout"></select></label>
-<div class="filters"><input type="search" placeholder="Search by file or folder" id="filter" aria-label="Search candidates">
+<div class="filters"><input type="search" placeholder="Search by file or folder" id="filter" aria-label="Search candidates"><select aria-label="File size" id="size-filter"><option value="">All sizes</option><option value="s">Under 1 MiB</option><option value="m">1 to 100 MiB</option><option value="l">100 MiB and up</option></select>
 </div>
 <details id="browse"><summary id="chosen-folder">All folders</summary>
 <input type="search" id="directory-search" placeholder="Filter folders" aria-label="Filter folders">
@@ -53,4 +80,4 @@
 <textarea id="checkout" hidden readonly aria-label="Copy checkout URL"></textarea></details>
 <p role="status" id="resultMsg"></p></div>
 <p id="note">Use a complete image from a stable source. A matching read-back hash only confirms the copy matches the selected bytes. Original content and playback are unverified.</p></section></main>
-<script src="main.js"></script></body></html>
+<script src="mac.js"></script><script src="main.js"></script></body></html>

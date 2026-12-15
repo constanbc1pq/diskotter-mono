@@ -181,15 +181,15 @@ impl Container<'_> {
         }
         u64at(b, 16)
     }
-    fn checkpoints(&self) -> Result<Vec<(u64, Vec<u8>)>> {
-        let zero = self.raw(0)?;
+    fn checkpoints(&self, anchor: u64) -> Result<Vec<(u64, Vec<u8>)>> {
+        let zero = self.raw(anchor)?;
         let first = self.nx(&zero)?;
         let base = u64at(&zero, 112)?;
         let len = u32at(&zero, 104)?;
         if len > 4096 || base.checked_add(len).ok_or(Bad)? > self.count {
             return Err(Unsupported);
         }
-        let mut found = BTreeMap::from([(first, (0, zero.clone()))]);
+        let mut found = BTreeMap::from([(first, (anchor, zero.clone()))]);
         for p in base..base + len {
             let b = self.raw(p)?;
             if &b[32..36] != b"NXSB" || b[72..88] != zero[72..88] {
@@ -513,7 +513,10 @@ fn filesystem(c: &Container, sb: &[u8], map: &Map, xid: u64, kind: &'static str)
     }
     let mut dirs = BTreeMap::new();
     let mut files = vec![];
-    let mut unique = BTreeSet::new();
+    let mut freq = HashMap::new();
+    for (_, id, _, _) in &links {
+        *freq.entry(*id).or_insert(0usize) += 1
+    }
     for (parent, id, name, typ) in links {
         let Some(meta) = inodes.get(&id) else {
             view.risk("dangling_record");
@@ -521,7 +524,8 @@ fn filesystem(c: &Container, sb: &[u8], map: &Map, xid: u64, kind: &'static str)
         };
         if names[&(parent, normalized(&name, view.case_sensitive))] != 1
             || meta.parent != parent
-            || !unique.insert(id)
+            || freq[&id] != 1
+            || rejected.contains(&id)
         {
             view.risk("ambiguous_parent");
             continue;
@@ -707,9 +711,10 @@ pub(super) fn views(
     r: Region,
     only: Option<&str>,
     research: bool,
+    anchor: u64,
     out: &mut Catalog,
 ) -> Result<()> {
-    let b = r.read(src, 0, 512)?;
+    let b = r.read(src, anchor, 512)?;
     let unit = u32at(&b, 36)?;
     let count = u64at(&b, 40)?;
     if !matches!(unit, 4096 | 8192 | 16384 | 32768 | 65536) || count == 0 || count > r.bytes / unit
@@ -723,7 +728,7 @@ pub(super) fn views(
         count,
         budget: Cell::new(384 << 20),
     };
-    let points = c.checkpoints()?;
+    let points = c.checkpoints(anchor / unit)?;
     let (location, nx) = &points[0];
     let tx = u64at(nx, 16)?;
     let heads = c.volume_headers(nx)?;
@@ -778,7 +783,11 @@ pub(super) fn views(
             }
         }
         if research {
-            view.kind = "partition";
+            view.kind = if anchor > 0 {
+                "erased_container"
+            } else {
+                "partition"
+            };
             for r in &mut view.records {
                 r.origin = "apfs_partition_research"
             }
@@ -844,6 +853,9 @@ pub(super) fn views(
             Err(_) => continue,
         };
         for sb in &headers {
+            if out.views.len() >= 128 {
+                return Err(Limit);
+            }
             let id = uuid(&sb[240..256]);
             if only.is_some_and(|u| u != id) || supported(sb).is_err() {
                 continue;
@@ -887,4 +899,121 @@ pub(super) fn views(
         }
     }
     Ok(())
+}
+
+// Whole-image opt-in only. Anonymous hits have no folder or historical identity.
+pub(super) fn anonymous(src: &dyn Source, r: Region) -> Result<Layout> {
+    let b = r.read(src, 0, 512)?;
+    let unit = u32at(&b, 36)?;
+    let count = u64at(&b, 40)?;
+    if !matches!(unit, 4096 | 8192 | 16384 | 32768 | 65536) || count == 0 || count > r.bytes / unit
+    {
+        return Err(Bad);
+    }
+    let c = Container {
+        src,
+        r,
+        unit,
+        count,
+        budget: Cell::new(384 << 20),
+    };
+    let points = c.checkpoints(0)?;
+    let (at, nx) = &points[0];
+    let vols = c.volume_headers(nx)?;
+    let [sb] = vols.as_slice() else {
+        return Err(Unsupported);
+    };
+    supported(sb)?;
+    let mut space = c.allocation(nx)?;
+    let mut view = View::new(r, "APFS", "anonymous", unit);
+    view.bind(*at * unit, nx);
+    view.xid = u64at(nx, 16)?.to_string();
+    let limit = count.min((128 << 20) / unit);
+    view.limited = limit < count;
+    let mut budget = 256usize << 20;
+    let mut pos = 0;
+    while pos < limit && budget >= unit as usize {
+        if !space.free(&c, pos)? {
+            pos += 1;
+            continue;
+        }
+        let mut data = c.raw(pos)?;
+        budget -= unit as usize;
+        if !data.starts_with(&[255, 216, 255]) && data.get(4..8) != Some(b"ftyp") {
+            pos += 1;
+            continue;
+        }
+        let jpeg = data[0] == 255;
+        let mut next = pos + 1;
+        while next < limit
+            && data.len() < 16 << 20
+            && budget >= unit as usize
+            && space.free(&c, next)?
+        {
+            if jpeg
+                && data
+                    .windows(2)
+                    .rev()
+                    .take(unit as usize)
+                    .any(|v| v == [255, 217])
+            {
+                break;
+            }
+            data.extend_from_slice(&c.raw(next)?);
+            budget -= unit as usize;
+            next += 1
+        }
+        let (n, ext) = if jpeg {
+            (carve::jpeg_end(&data), "jpg")
+        } else {
+            (movie_size(&data), "mp4")
+        };
+        if let Some(n) = n {
+            let len = n as u64;
+            view.records.push(Item {
+                id: pos,
+                parent: 0,
+                created: 0,
+                modified: 0,
+                path: format!("anonymous-{pos}.{ext}"),
+                parts: vec![Run {
+                    off: r.abs(pos * unit, len)?,
+                    len,
+                }],
+                origin: "anonymous_free_space_unverified",
+            });
+            pos += len.div_ceil(unit)
+        } else {
+            view.risk("fragment");
+            pos += 1
+        }
+    }
+    view.limited |= pos < limit;
+    let mut out = view.scan(src, None, false)?;
+    for f in &mut out.candidates {
+        f.path = None
+    }
+    Ok(out)
+}
+fn movie_size(data: &[u8]) -> Option<usize> {
+    let (mut p, mut media, mut index) = (0usize, false, false);
+    for _ in 0..256 {
+        let h = data.get(p..p + 8)?;
+        let len = u32::from_be_bytes(h[..4].try_into().ok()?) as usize;
+        if len < 8 || len > data.len() - p {
+            return None;
+        }
+        match &h[4..] {
+            b"ftyp" if p == 0 && len >= 16 => {}
+            b"mdat" if len > 8 => media = true,
+            b"moov" if len > 8 => index = true,
+            b"free" | b"wide" | b"skip" => {}
+            _ => return None,
+        }
+        p += len;
+        if media && index {
+            return Some(p);
+        }
+    }
+    None
 }

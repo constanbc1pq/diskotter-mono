@@ -12,6 +12,7 @@ const modes={
 let mode='video',current=null,busy=false,localEnabled=false,liveFolder=false
 function controls(locked){
  busy=locked
+ macControls(locked)
  for(const node of document.querySelectorAll('#layout,#back,#next,#open-task,#open-image,[data-action],#validation button'))node.disabled=locked
  el('save').disabled=locked||!search?.export_enabled||!picked.size||picked.size>1000
 
@@ -35,6 +36,7 @@ function select(key){
 
  discard()
  mode=key
+ macSelect(key)
  el('drives').hidden=!localEnabled||!['deleted','formatted','card'].includes(key)
  el('disk').replaceChildren(new Option('Refresh to find eligible drives',''))
  el('scan-disk').disabled=true
@@ -48,6 +50,7 @@ function select(key){
  if(key==='folder'&&localEnabled)el('help').textContent='Choose a folder on a non-system NTFS drive or open an image. Only verified matches can be previewed.'
  if(key==='deleted'&&localEnabled)el('help').textContent='Scan a physical drive, one NTFS partition or an image for deleted files. Choose Scan a folder to limit the search to a directory.'
  el('choose').textContent=key==='video'?'Choose video copy':'Open disk image'
+ if(macModes[key])el('choose').textContent=macModes[key][2]
  el('report').textContent=''
  el('status').textContent='Ready'
 }
@@ -178,7 +181,7 @@ async function run(local=false,diskId=null){
    controls(false)
  }
 }
-el('choose').onclick=()=>run()
+el('choose').onclick=()=>macModes[mode]?macOpen(mode):run()
 el('choose-local').onclick=()=>run(true)
 el('cancel').onclick=()=>{
  if(!current)return
@@ -201,10 +204,11 @@ async function boot(){
 
  const smoke=await invoke('workspace_ready')
  localEnabled=await invoke('local_folder_enabled')
- select(localEnabled?'deleted':'video')
+ initMac()
+ select(prefs.mac?'apple':localEnabled?'deleted':'video')
  controls(false)
  if(smoke){
-   for(const key of Object.keys(modes)){
+   for(const key of Object.keys(modes).filter(k=>!macModes[k])){
      select(key)
      const result=await run()
      if(key==='folder'){
@@ -231,6 +235,7 @@ async function boot(){
      }
      if(document.body.textContent.includes('PRIVATE_MARKER'))return
    }
+   if(prefs.mac&&!(await macSmoke()))return
    mode='deleted'
    clearResults()
    const candidates=Array.from({length:10000},(_,i)=>({path:'Item'+i+'/a.txt',name:'a.txt',length:'1',origin:'deleted'}))
@@ -253,6 +258,7 @@ async function boot(){
 }
 let search=null,visible=[],picked=new Set(),previewGeneration=0,dirs=[]
 function discard(){
+ macDiscard()
  const old=current
  current=null
  if(old)invoke('close_job',{id:old.id}).catch(()=>{})
@@ -296,7 +302,7 @@ function clearResults(){
  el('resultMsg').textContent=''
  directories=[];matches=[];folderChoice='';el('browse').open=false
  for(const id of ['rows','folder','layout'])el(id).replaceChildren()
- el('filter').value=''
+ el('filter').value=el('size-filter').value=''
  picked.clear()
 }
 const folderOf=f=>!f.path?'?':f.path.includes('/')?'/'+f.path.slice(0,f.path.lastIndexOf('/')):'/'
@@ -310,19 +316,20 @@ function renderSearch(out){
  search=out
  el('resume').hidden=!out.export_enabled
  el('files').hidden=false
- out.layouts.forEach((v,i)=>el('layout').add(new Option((v.candidates[0]?.origin==='silent_avc_excerpt_unverified'?'Partial AVC · no audio or timeline':mode==='fragments'?'AVC · check individual results':mode==='card'?(i===0?'Current card files':'Possible older card layout '+i):v.candidates[0]?.origin==='anonymous_content'?'Anonymous · contiguous content':mode==='formatted'?'Earlier layout '+(i+1):mode==='folder'?'Selected folder':'Deleted records')+' · Partition @ '+v.volume_offset+' · '+v.cluster_bytes+' B clusters'+(mode==='card'||v.table_offset==='0'?'':' · MFT @ '+v.table_offset),String(i))))
+ if(macModes[mode])out.layouts.forEach((v,i)=>el('layout').add(new Option(macLabel+' · '+(i+1)+' · '+v.candidates.length+' files',String(i))))
+ else out.layouts.forEach((v,i)=>el('layout').add(new Option((v.candidates[0]?.origin==='silent_avc_excerpt_unverified'?'Partial AVC · no audio or timeline':mode==='fragments'?'AVC · check individual results':mode==='card'?(i===0?'Current card files':'Possible older card layout '+i):v.candidates[0]?.origin==='anonymous_content'?'Anonymous · contiguous content':mode==='formatted'?'Earlier layout '+(i+1):mode==='folder'?'Selected folder':'Deleted records')+' · Partition @ '+v.volume_offset+' · '+v.cluster_bytes+' B clusters'+(mode==='card'||v.table_offset==='0'?'':' · MFT @ '+v.table_offset),String(i))))
  changeLayout()
 }
 function changeLayout(){
  clearMedia()
  previewGeneration++
  picked.clear()
- el('filter').value=''
+ el('filter').value=el('size-filter').value=''
  el('preview').hidden=true
  el('resultMsg').textContent=search.export_enabled?'Choose up to 1,000 items. Save to another disk. Retry with the same selection and destination to verify and skip completed files.':'This build supports preview. Separate-disk export requires Windows or macOS.'
  const layout=search.layouts[layoutIndex()]
  el('status').textContent=layout.candidates.length+' candidates'
- const where=mode==='folder'?scopeDescription()+'\n':''
+ const where=mode==='folder'?scopeDescription()+'\n':macModes[mode]?macSummary+'\n':''
  el('report').textContent=where+(search.skipped_partitions?search.skipped_partitions+' partitions unread. ':'')+(layout.limited?'Partial results · scan limit reached. ':'')+layout.withheld+' records withheld due to conflicts, gaps or unsupported mappings.'
  if(layout.excluded?.length){
    const details=document.createElement('details')
@@ -448,6 +455,8 @@ function refresh(keep=false){
  const rows=document.createDocumentFragment()
  visible=[]
  files().forEach((file,i)=>{
+   const size=Number(file.length)/1048576
+   if(el('size-filter').value&&el('size-filter').value!==(size<1?'s':size<100?'m':'l'))return
    if(folder&&folderOf(file)!==folder)return
    if(el('origin').value&&file.origin!==el('origin').value)return
    if(el('category').value&&category(file)!==el('category').value)return
@@ -596,7 +605,7 @@ async function preview(item){
  el('seek').hidden=photo
  msg.textContent=photo?'JPEG decoded from the selected bytes.':'Check several points. Playback alone cannot verify the original clip.'
 }
-el('origin').onchange=el('category').onchange=refresh
+el('size-filter').onchange=el('origin').onchange=el('category').onchange=refresh
 el('filter').oninput=refresh
 el('layout').onchange=changeLayout
 el('all').onchange=()=>{
@@ -609,9 +618,11 @@ el('open-task').onclick=async()=>{
  try{
    const hint=await invoke('task_hint')
    if(!hint)return
+   if(!modes[hint.mode])throw Error()
    select(hint.mode)
+   el('mac-recursive').checked=el('mac-deep').checked=hint.recursive!==false
    el('recursive').checked=hint.recursive!==false
-   const scope=hint.mode==='folder'?(hint.recursive?' including subfolders':' without subfolders'):''
+   const scope=hint.recursive!=null?(hint.recursive?' including subfolders':' without subfolders'):''
    el('instructions').textContent='Rescan the same '+hint.input+scope+'. Choose record set '+(hint.layout+1)+' and Load previous selection from this batch. DiskOtter will recheck all '+hint.count+' selections.'
    el('instructions').hidden=false
  }catch{el('status').textContent='Choose a task folder containing scan.json. For older batches, rescan and use Load previous selection.'}

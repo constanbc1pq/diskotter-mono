@@ -195,17 +195,18 @@ pub(super) fn views(src: &dyn Source, r: Region, out: &mut Catalog) -> Result<()
     }
     let bitmap = disk.metadata(&b[112..192], 6, &extra)?;
     let catalog = disk.metadata(&b[272..352], 4, &extra)?;
-    let mut current = View::new(r, format, "current", 512);
+    let mut current = View::new(r, format, "current", unit);
     current.case_sensitive = format == "HFSX" && catalog.get(51) == Some(&0xbc);
     current.xid = int(&b, 68)?.to_string();
     current.uuid = format!("{:016x}", long(&b, 104)?);
     current.bind(1024, &b);
-    let mut old = View::new(r, format, "deleted", 512);
+    let mut old = View::new(r, format, "deleted", unit);
     old.bind(1024, &b);
     old.xid = current.xid.clone();
     old.uuid = current.uuid.clone();
     old.case_sensitive = current.case_sensitive;
     let mut dirs = BTreeMap::new();
+    let mut births = BTreeMap::new();
     let mut entries = vec![];
     let mut active = HashSet::new();
     let mut deleted = HashSet::new();
@@ -232,6 +233,7 @@ pub(super) fn views(src: &dyn Source, r: Region, out: &mut Catalog) -> Result<()
                 current.volume = name.clone();
                 old.volume = name
             } else {
+                births.insert(id, int(data, 12)?);
                 dirs.insert(id, (parent, name));
             }
         } else if typ == 2 && data.len() >= 248 {
@@ -241,13 +243,23 @@ pub(super) fn views(src: &dyn Source, r: Region, out: &mut Catalog) -> Result<()
     })?;
     for &id in dirs.keys() {
         if let Some(path) = path_of(id, &dirs) {
-            current.folders.push(Directory { id, born: 0, path })
+            current.folders.push(Directory {
+                id,
+                born: births[&id],
+                path,
+            })
         }
     }
     old.folders = current.folders.clone();
     for (parent, id, name, data, stale) in entries {
         let v = if stale { &mut old } else { &mut current };
-        if stale && (active.contains(&id) || !deleted.insert(id)) {
+        if stale
+            && (active.contains(&id)
+                || !deleted.insert(id)
+                || births
+                    .get(&parent)
+                    .is_some_and(|birth| *birth == 0 || *birth > int(&data, 12).unwrap_or(0)))
+        {
             v.risk("reused_catalog_id");
             continue;
         }

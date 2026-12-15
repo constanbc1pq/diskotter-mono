@@ -99,6 +99,7 @@ async fn choose(mode: Mode, jobs: State<'_, Jobs>) -> Result<Option<Ticket>, &'s
     #[cfg(debug_assertions)]
     if smoke() {
         let name = match mode {
+            Mode::Apple | Mode::Research | Mode::Anonymous | Mode::Logical => "APPLE.img",
             Mode::Video => "PRIVATE_MARKER.mp4",
             Mode::Folder => "FOLDER.img",
             Mode::Card | Mode::Fragments | Mode::Imaging => "PRIVATE_MARKER.img",
@@ -278,9 +279,10 @@ async fn task_hint() -> Result<Option<Hint>, &'static str> {
     if hint.version != 2
         || hint.layout > 65535
         || !(1..=1000).contains(&hint.count)
-        || !matches!(hint.input.as_str(), "physical" | "image")
+        || !matches!(hint.input.as_str(), "physical" | "image" | "logical")
         || matches!(hint.mode, Mode::Video | Mode::Imaging)
-        || hint.recursive.is_some() != (hint.mode == Mode::Folder)
+        || (!matches!(hint.mode, Mode::Apple | Mode::Research | Mode::Logical)
+            && hint.recursive.is_some() != (hint.mode == Mode::Folder))
     {
         return Err("invalid_batch");
     }
@@ -342,7 +344,7 @@ async fn save_candidates(
     jobs: State<'_, Jobs>,
 ) -> Result<usize, &'static str> {
     let job = jobs.find(&id)?;
-    if session::settings().export_policy != "preview" {
+    if !session::preview() {
         return Err("authorization_required");
     }
     if !cfg!(any(windows, target_os = "macos")) {
@@ -366,7 +368,7 @@ async fn save_candidates(
 #[tauri::command]
 async fn image_disk(id: String, jobs: State<'_, Jobs>) -> Result<Option<String>, &'static str> {
     let job = jobs.find(&id)?;
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     {
         let Some(dir) = rfd::AsyncFileDialog::new()
             .set_title("Choose another physical disk for the full image")
@@ -380,10 +382,26 @@ async fn image_disk(id: String, jobs: State<'_, Jobs>) -> Result<Option<String>,
             .map_err(|_| "worker_failed")?
             .map(Some);
     }
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let _ = job;
         Err("windows_only")
+    }
+}
+
+#[tauri::command]
+async fn mac_control(
+    request: serde_json::Value,
+    jobs: State<'_, Jobs>,
+) -> Result<serde_json::Value, &'static str> {
+    #[cfg(target_os = "macos")]
+    {
+        mac::command_ipc(request, jobs.inner().clone()).await
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (request, jobs);
+        Err("invalid_mode")
     }
 }
 fn main() {
@@ -398,6 +416,7 @@ fn main() {
         .manage(Jobs::default())
         .invoke_handler(tauri::generate_handler![
             workspace_ready,
+            mac_control,
             preferences,
             task_hint,
             batch_action,
