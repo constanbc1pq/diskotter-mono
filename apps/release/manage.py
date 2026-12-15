@@ -20,8 +20,9 @@ def check(value):
         raise ValueError('invalid or unsupported release')
 
 
-def signature_input(build, schema, sha):
-    return b'diskotter/update/windows-x64/v1\0' + struct.pack('>QB',build,schema) + bytes.fromhex(sha)
+def signature_input(build, schema, sha, kind="update"):
+    check(kind in ('update','installer'))
+    return ('diskotter/'+kind+'/windows-x64/v1\0').encode() + struct.pack('>QB',build,schema) + bytes.fromhex(sha)
 
 
 def digest(path):
@@ -30,11 +31,11 @@ def digest(path):
         return hashlib.file_digest(file,'sha256').hexdigest()
 
 
-def sign(exe, build, seed):
+def sign(exe, build, seed, kind="update"):
     check(type(build) is int and build>0 and len(seed)==32 and any(seed))
     sha=digest(exe)
-    sig=Ed25519PrivateKey.from_private_bytes(seed).sign(signature_input(build,1,sha))
-    return dict(build=build,minimum_session=1,sha256=sha,signature=sig.hex())
+    sig=Ed25519PrivateKey.from_private_bytes(seed).sign(signature_input(build,1,sha,kind))
+    return dict(kind=kind,build=build,minimum_session=1,sha256=sha,signature=sig.hex())
 
 
 def publisher(exe, thumbprint):
@@ -63,13 +64,14 @@ class Releases:
         check(not self.root.is_symlink())
         self.state=self.root/'versions.json'
 
-    def verify(self, exe, manifest):
+    def verify(self, exe, manifest, kind="update"):
         m=read(manifest)
+        check(m.get('kind','update')==kind)
         build=m['build']
         check(type(build) is int and build>0 and m['minimum_session']==1)
         sha=digest(exe)
         check(sha==m['sha256'])
-        self.key.verify(bytes.fromhex(m['signature']),signature_input(build,1,sha))
+        self.key.verify(bytes.fromhex(m['signature']),signature_input(build,1,sha,kind))
         self.verify_platform(exe,self.thumb)
         return build
 
@@ -125,13 +127,18 @@ if __name__=='__main__':
     p.add_argument('operation',choices=['sign','stage','rollback','current'])
     p.add_argument('--source',type=Path)
     p.add_argument('--manifest',type=Path)
+    p.add_argument('--kind',choices=['update','installer'],default='update')
     p.add_argument('--build',type=int)
     p.add_argument('--directory',type=Path)
     args=p.parse_args()
     try:
         if args.operation=='sign':
             private=read(ROOT/'config/release.local.json')
-            data=sign(args.source,args.build,bytes.fromhex(private['update_seed_hex']))
+            data=sign(args.source,args.build,bytes.fromhex(private['update_seed_hex']),args.kind)
+            config=read(ROOT/'config/public.json')
+            public=Ed25519PublicKey.from_public_bytes(bytes.fromhex(config['update_verification_key_hex']))
+            public.verify(bytes.fromhex(data['signature']),signature_input(args.build,1,data['sha256'],args.kind))
+            publisher(args.source,config['windows_publisher_thumbprint'])
             with args.manifest.open('x') as file:
                 json.dump(data,file)
         else:

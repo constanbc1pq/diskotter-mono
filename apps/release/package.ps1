@@ -27,7 +27,8 @@ if ($LASTEXITCODE -ne 0 -or !(Test-Path $setup)) { throw 'Setup compilation fail
 if ($Sign) {
     Set-DiskOtterSignature $setup
     foreach ($binary in @($exe,$setup)) {
-        python "$PSScriptRoot/manage.py" sign --source $binary --build $BuildNumber --manifest "$binary.$BuildNumber.json"
+        $kind = if ($binary -eq $setup) { 'installer' } else { 'update' }
+        python "$PSScriptRoot/manage.py" sign --kind $kind --source $binary --build $BuildNumber --manifest "$binary.$BuildNumber.json"
         if ($LASTEXITCODE -ne 0) { throw 'Release signing failed' }
     }
 }

@@ -6,6 +6,10 @@ DiskOtter is a local Rust recovery preview for Windows x64 and Apple silicon (im
 
 Follow [the project development rules](AGENTS.md). Continue across tasks and milestones, perform focused engineering checks, and reserve physical-device acceptance for the user at final handoff.
 
+## Save a recovery task
+
+Use **Check & save task** on another physical drive. **Resume a task** helps reconstruct the scan after restarting. Reopen the same source and folder depth. Use **Load previous selection** to verify a matching batch. Existing exports are checked before they can be skipped. The Windows artifact includes a per-user setup option and a portable executable. See [local controls](docs/operations.md) and [field evaluation](docs/field.md).
+
 ## Windows workflows
 
 * **Deleted files** → **Refresh disks**. Choose every eligible NTFS partition on one physical disk, a single partition or a complete sector image. Check the disk number and letter before granting read access.

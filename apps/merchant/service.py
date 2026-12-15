@@ -73,7 +73,9 @@ class Merchant:
             self.db = db.with_name('pilot-' + db.name)
         else:
             require(config['stripe_test_key'].startswith('sk_test_'))
-        self.seed = bytes.fromhex(config['receipt_seed_hex'])
+        self.seed = bytes.fromhex(config['pilot_receipt_seed_hex' if self.live else 'receipt_seed_hex'])
+        if self.live:
+            require(self.seed!=bytes.fromhex(config.get('receipt_seed_hex','')))
         require(len(self.seed) == 32 and any(self.seed))
         self.db.parent.mkdir(exist_ok=True, mode=0o700)
         with sqlite3.connect(self.db) as conn:

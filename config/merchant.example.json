@@ -6,6 +6,7 @@
   "enable_new_test_orders": false,
   "quote": "Usd29",
   "mode": "test",
+  "pilot_receipt_seed_hex": "",
   "pilot_key": "",
   "enable_pilot": false,
   "paid_gate_reviewed": false,
