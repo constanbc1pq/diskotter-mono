@@ -173,6 +173,9 @@ pub(crate) fn save_hint(job: &Job, layout: usize, items: &[usize], ws: &Workspac
     Ok(())
 }
 fn configuration(job: &Job) -> &'static str {
+    if job.input_type() == "history" {
+        return "local_history";
+    }
     #[cfg(target_os = "macos")]
     if let Some(class) = job.mac_class() {
         return class;

@@ -30,6 +30,8 @@ macro_rules! labels {
     )*}
 }
 labels! {
+    local_folder:"Choose the original local folder","选择文件原来所在的本地文件夹";
+    earlier_folder:"Choose the same folder in a previous backup","在旧备份中选择对应的文件夹";
     video:"Video copy","视频副本";
     image:"Raw disk image","原始磁盘镜像";
     batch:"Choose a previous DiskOtter batch folder on another disk","在另一块磁盘上选择之前的 DiskOtter 批次文件夹";
@@ -42,7 +44,7 @@ labels! {
 }
 #[cfg(target_os = "macos")]
 labels! {
-    finder:"Choose an existing folder on an external drive","在外接磁盘上选择现有文件夹";
+    finder:"Choose a folder on this Mac or an external drive","选择本机或外接磁盘上的文件夹";
     logical:"Choose a readable local backup folder","选择本地可读的备份文件夹";
     logical_source:"Authorized local copy","已授权的本地副本";
     whole:"Entire physical disk","整个物理磁盘";

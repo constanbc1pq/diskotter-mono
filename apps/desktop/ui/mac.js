@@ -93,11 +93,12 @@ async function macList(){
    const list=await macRpc('devices',{imaging:el('mac-image').checked})
    macEpoch=await macRpc('epoch')
    macObserve()
+   if(!el('mac-image').checked)el('mac-drive').add(localOption(tr('local.startup'),'startup'))
    for(const item of list){
      const scope=item.scope==='disk'?tr('mac.sourceImage'):item.scope==='group'?tr('mac.eligible'):''
      el('mac-drive').add(localOption(separated(item.label,scope),item.id))
    }
-   localText(el('status'),tr(list.length?'source.choose':'mac.empty'))
+   localText(el('status'),tr(el('mac-drive').options.length>1?'source.choose':'mac.empty'))
  }catch(e){localText(el('status'),macFailure(e))}
  finally{controls(false)}
 }
@@ -163,6 +164,7 @@ async function macOpen(kind){
    localText(el('status'),tr('source.choose'))
    const t=device||finder?await macRpc('open',{id,imaging,finder}):kind==='logical'?await macRpc('logical'):await invoke('choose',{mode:kind})
    if(!t){localText(el('status'),tr('ready'));return}
+   if(t.history){showHistory(t);return}
    current=t
    controls(true)
    el('source').hidden=false
@@ -243,7 +245,7 @@ function initMac(){
  el('mac-list').onclick=macList
  el('mac-drive').onchange=macScope
  el('mac-image').onchange=macResetDrives
- el('mac-open').onclick=()=>macOpen('drive')
+ el('mac-open').onclick=()=>el('mac-drive').value==='startup'?openHistory('startup'):macOpen('drive')
  el('mac-finder').onclick=()=>macOpen('finder')
  el('mac-view').onchange=macChooseView
  el('mac-dir').onchange=macScope

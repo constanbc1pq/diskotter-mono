@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 mod export;
+mod history;
 mod jobs;
 mod language;
 #[cfg(windows)]
@@ -68,28 +69,29 @@ async fn choose_disk(
     Err("windows_only")
 }
 #[tauri::command]
-async fn choose_local_folder(jobs: State<'_, Jobs>) -> Result<Option<Ticket>, &'static str> {
+async fn choose_local_folder(
+    app: tauri::AppHandle,
+    place: Option<history::Place>,
+    jobs: State<'_, Jobs>,
+) -> Result<Option<Ticket>, &'static str> {
     #[cfg(windows)]
     {
         if !local_folder_enabled() {
             return Err("volume_unavailable");
         }
-        let Some(path) = rfd::AsyncFileDialog::new()
-            .set_title("Choose a folder on a non-system NTFS disk")
-            .pick_folder()
-            .await
+        let Some(path) = history::location(&app, place.unwrap_or(history::Place::Folder)).await?
         else {
             return Ok(None);
         };
         let shared = jobs.inner().clone();
-        tauri::async_runtime::spawn_blocking(move || shared.open_local(path.path().to_owned()))
+        tauri::async_runtime::spawn_blocking(move || shared.open_local(path))
             .await
             .map_err(|_| "worker_failed")?
             .map(Some)
     }
     #[cfg(not(windows))]
     {
-        let _ = jobs;
+        let _ = (jobs, app, place);
         Err("windows_only")
     }
 }
@@ -283,7 +285,10 @@ async fn task_hint() -> Result<Option<Hint>, &'static str> {
     if hint.version != 2
         || hint.layout > 65535
         || !(1..=1000).contains(&hint.count)
-        || !matches!(hint.input.as_str(), "physical" | "image" | "logical")
+        || !matches!(
+            hint.input.as_str(),
+            "physical" | "image" | "logical" | "history"
+        )
         || matches!(hint.mode, Mode::Video | Mode::Imaging)
         || (!matches!(hint.mode, Mode::Apple | Mode::Research | Mode::Logical)
             && hint.recursive.is_some() != (hint.mode == Mode::Folder))
@@ -460,6 +465,8 @@ fn main() {
         .manage(Jobs::default())
         .invoke_handler(tauri::generate_handler![
             workspace_ready,
+            history::history_locations,
+            history::history_open,
             mac_control,
             preferences,
             set_language,

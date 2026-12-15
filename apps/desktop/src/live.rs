@@ -12,6 +12,7 @@ use std::{
 pub struct Choice {
     id: String,
     label: String,
+    startup: bool,
 }
 static CHOICES: OnceLock<Mutex<HashMap<String, Disk>>> = OnceLock::new();
 fn choices() -> &'static Mutex<HashMap<String, Disk>> {
@@ -33,8 +34,9 @@ pub fn list(imaging: bool) -> Result<Vec<Choice>> {
     let mut rows = Vec::new();
     let mut push = |disk: Disk, label: String| {
         let id = uuid::Uuid::new_v4().to_string();
+        let startup = disk.startup;
         cache.insert(id.clone(), disk);
-        rows.push(Choice { id, label });
+        rows.push(Choice { id, label, startup });
     };
     for d in inventory()?.into_iter().filter(allowed) {
         let ntfs = d
@@ -55,7 +57,7 @@ pub fn list(imaging: bool) -> Result<Vec<Choice>> {
             }
             continue;
         }
-        if ntfs > 0 {
+        if ntfs > 0 && !d.startup {
             push(d.ntfs()?, format!("{name} · All {ntfs} NTFS partitions"));
         }
         for p in d
@@ -71,7 +73,8 @@ pub fn list(imaging: bool) -> Result<Vec<Choice>> {
             push(
                 d.select(Some(p.number))?,
                 format!(
-                    "Disk {} / Partition {} · {letter}{} · {:.1} GiB",
+                    "{}Disk {} / Partition {} · {letter}{} · {:.1} GiB",
+                    if d.startup { "System disk · " } else { "" },
                     d.number,
                     p.number,
                     p.fs,

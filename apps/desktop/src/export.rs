@@ -153,7 +153,7 @@ fn read_batch(file: &Path) -> Result<Batch> {
 pub fn reopen(job: &Job, layout: usize, folder: &Path) -> Result<Vec<usize>> {
     let path = folder.join(BATCH);
     let dest = disk(folder)?;
-    if dest == job.source_disk()? || disk(&path)? != dest {
+    if job.conflicts_with(dest)? || disk(&path)? != dest {
         return Err("same_disk");
     }
     let batch = read_batch(&path)?;
@@ -204,7 +204,7 @@ pub fn prepare(
     job.confirm_source()?;
     let target = dir.canonicalize().map_err(|_| "invalid_folder")?;
     let destination = disk(dir)?;
-    if !target.is_dir() || disk(&target)? != destination || destination == job.source_disk()? {
+    if !target.is_dir() || disk(&target)? != destination || job.conflicts_with(destination)? {
         return Err("same_disk");
     }
     if items.is_empty()
@@ -373,7 +373,7 @@ pub fn save(job: &Job, layout: usize, mut items: Vec<usize>, dir: &Path) -> Resu
     }
     job.confirm_source()?;
     if !exists {
-        if disk(&folder)? != destination || job.source_disk()? == destination {
+        if disk(&folder)? != destination || job.conflicts_with(destination)? {
             return Err("unknown_disk");
         }
         let mut file = tempfile::NamedTempFile::new_in(&folder).map_err(|_| "report_failed")?;
@@ -427,7 +427,7 @@ pub fn image(job: &Job, dir: &Path) -> Result<String> {
     let stamp = job.imaging_id()?;
     let target = dir.canonicalize().map_err(|_| "invalid_folder")?;
     let dest = disk(dir)?;
-    if dest == job.source_disk()? || disk(&target)? != dest {
+    if job.conflicts_with(dest)? || disk(&target)? != dest {
         return Err("same_disk");
     }
     let name = format!("DiskOtter-{stamp}");

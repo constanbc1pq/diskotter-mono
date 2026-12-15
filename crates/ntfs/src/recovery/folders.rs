@@ -48,6 +48,30 @@ fn folder(all: &Records, id: u64) -> Option<Folder> {
     })
 }
 
+// A native picker supplies the full file reference. Do not materialize
+// an 8 MiB directory list just to identify one entry on a large C: volume.
+pub(super) fn selected(all: &Records, path: &str, reference: u64) -> Option<Folder> {
+    let selected = folder(all, reference & MASK).filter(|f| f.identifies(path, reference))?;
+    // Verify uniqueness only along this path, including for recycled path hints.
+    let mut counts = HashMap::new();
+    let mut ancestor = path;
+    loop {
+        counts.insert(ancestor.to_lowercase(), 0usize);
+        match ancestor.rsplit_once('/') {
+            Some((parent, _)) => ancestor = parent,
+            None => break,
+        }
+    }
+    for &id in all.keys().filter(|&&id| id >= 16) {
+        if let Some(d) = folder(all, id) {
+            if let Some(count) = counts.get_mut(&d.path.to_lowercase()) {
+                *count += 1;
+            }
+        }
+    }
+    unique(&counts, path).then_some(selected)
+}
+
 pub(super) fn available(all: &Records) -> Result<Vec<Folder>> {
     let mut list = vec![];
     let mut names = HashMap::new();
@@ -133,7 +157,7 @@ pub fn deleted_in(source: &dyn Source, dir: &Folder, recursive: bool) -> Result<
 }
 pub(super) fn in_volume(v: Volume, dir: &Folder, recursive: bool) -> Result<Layout> {
     let all = records(v)?;
-    if !available(&all)?.contains(dir) {
+    if selected(&all, &dir.path, dir.reference()).is_none() {
         return Err(Bad);
     }
     let used = Occupied::new(v, &all)?;

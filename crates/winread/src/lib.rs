@@ -25,6 +25,7 @@ pub struct Disk {
     pub bus: String,
     // Never include these values in renderer replies, command lines or logs.
     identity: String,
+    pub startup: bool,
     #[serde(default)]
     whole: bool,
     pub partitions: Vec<Partition>,
@@ -81,7 +82,8 @@ impl Disk {
         Ok(copy)
     }
     pub fn imaging(&self) -> Result<Self> {
-        if !matches!(self.bus.as_str(), "USB" | "SD" | "MMC")
+        if self.startup
+            || !matches!(self.bus.as_str(), "USB" | "SD" | "MMC")
             || std::env::var_os("DISKOTTER_TEST_VOLUME_ID").is_some()
         {
             return Err(DENIED);
@@ -134,7 +136,8 @@ mod platform;
 mod transport;
 #[cfg(windows)]
 pub use platform::{
-    check_destination, disk_number, finish_image, folder, inventory, regular_unique,
+    check_destination, disk_number, file_identity, finish_image, folder, inventory,
+    previous_versions, regular_unique, user_sid,
 };
 #[cfg(windows)]
 pub use transport::{serve, Reader};
@@ -147,6 +150,7 @@ mod tests {
             number: 3,
             identity: "fixture".into(),
             whole: false,
+            startup: false,
             bytes: 1 << 20,
             sector: 512,
             model: "demo".into(),
@@ -166,6 +170,12 @@ mod tests {
         assert!(d.aligned(4095, 1).is_err());
         assert!(d.aligned(u64::MAX, 1).is_err());
         assert!(d.select(Some(3)).is_err());
+        d.startup = true;
+        assert!(d.imaging().is_err());
+        assert_eq!(
+            d.select(Some(1)).unwrap().aligned(4096, 512).unwrap().0,
+            4096
+        );
         d.partitions[0].bytes = u64::MAX;
         assert!(d.validate().is_err());
     }

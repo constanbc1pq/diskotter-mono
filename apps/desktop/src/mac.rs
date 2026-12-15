@@ -931,6 +931,17 @@ pub async fn command_ipc(input: Json, jobs: Jobs) -> Result<Json> {
             } else {
                 None
             };
+            if let Some(p) = folder.as_ref().filter(|p| crate::history::is_startup(p)) {
+                if imaging || !id.is_empty() {
+                    return Err("invalid_scope");
+                }
+                let target = if p == Path::new("/") {
+                    crate::history::startup()
+                } else {
+                    p.clone()
+                };
+                return worker(move || crate::history::prepare(target, false)).await;
+            }
             let grant = worker(move || authorize(&id, folder, imaging)).await?;
             if !consent(language::access(), &grant.description()).await {
                 return Err("permission_cancelled");

@@ -301,7 +301,7 @@ impl Occupied {
         })
     }
 }
-fn recycle_path(buf: &[u8], expected: u64) -> Result<String> {
+pub fn recycle_path(buf: &[u8], expected: u64) -> Result<String> {
     if num::<8>(buf, 8)? != expected {
         return Err(Bad);
     }
@@ -576,6 +576,9 @@ impl<'a> Partition<'a> {
             }
         }
         Ok(())
+    }
+    pub fn folder_by_reference(&self, path: &str, reference: u64) -> Result<Option<Folder>> {
+        Ok(folders::selected(&records(self.0)?, path, reference))
     }
     pub fn folders(&self) -> Result<Vec<Folder>> {
         folders::available(&records(self.0)?)

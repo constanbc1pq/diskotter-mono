@@ -18,6 +18,27 @@
 <p id="instructions" hidden></p><div class="box"><div id="status" role="status" data-i18n="ready"></div><progress hidden id="progress" max="100"></progress>
 <div id="source" hidden></div>
 <div id="report"></div><button id="open-image" hidden data-i18n="image.openVerified"></button>
+<div id="local-panel" hidden>
+<small data-i18n="local.title"></small>
+<div class="local-actions">
+<button class="primary" data-local="folder" data-i18n="local.folder"></button>
+<button data-local="desktop" data-i18n="local.desktop"></button>
+<button data-local="documents" data-i18n="local.documents"></button>
+<button data-local="downloads" data-i18n="local.downloads"></button>
+<button id="local-trash" data-local="trash" data-i18n="local.trash"></button>
+<button id="local-home" data-local="home" data-i18n="local.home"></button>
+<button id="local-startup" data-local="startup" data-i18n="local.startup"></button>
+<button id="local-previous" data-local="previous" data-i18n="local.previous"></button>
+</div>
+<div id="history-pick" hidden>
+<label for="history-version" data-i18n="local.source"></label>
+<select id="history-version"></select>
+<p id="history-help"></p>
+<div class="m-line"><label><input type="checkbox" id="history-deep" checked> <span data-i18n="scope.include"></span></label>
+<button id="history-go" class="primary" data-i18n="local.go"></button></div>
+</div>
+<button id="history-end" hidden data-i18n="local.close"></button>
+</div>
 <div id="mac-panel" hidden>
 <div id="mac-devices">
 <div class="m-line"><button class="primary" id="mac-finder" data-i18n="mac.finder"></button><button id="mac-list" data-i18n="mac.refresh"></button></div>
@@ -83,4 +104,4 @@
 <textarea id="checkout" hidden readonly data-aria-label="order.link"></textarea></details>
 <p role="status" id="resultMsg"></p></div>
 <p id="note" data-i18n="footer.note"></p></section></main>
-<script src="strings.js"></script><script src="i18n.js"></script><script src="mac.js"></script><script src="main.js"></script></body></html>
+<script src="strings.js"></script><script src="i18n.js"></script><script src="mac.js"></script><script src="history.js"></script><script src="main.js"></script></body></html>

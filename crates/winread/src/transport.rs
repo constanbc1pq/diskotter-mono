@@ -211,6 +211,11 @@ fn approve(d: &Disk) -> bool {
     } else {
         parts
     };
+    let parts = if d.startup {
+        format!("{parts}\nLive volume on the system disk. Windows may still write to it. Save copies elsewhere.\n系统盘上的在线卷。Windows 仍会写入，请另盘保存。")
+    } else {
+        parts
+    };
     let title = wide("DiskOtter · Read-only access / 只读授权");
     let msg=wide(format!("PhysicalDrive{}  ·  {}  {}  ({} MiB)\n\n{}\n\nAllow read-only access to this source for this job?\n仅授权本次只读访问以上来源？请确认盘号及盘符。",d.number,model,d.bus,d.bytes>>20,parts));
     // SAFETY: both strings are terminated for the life of this modal dialog.
@@ -254,6 +259,7 @@ fn serve_session(id: uuid::Uuid) -> Result<()> {
             .ok_or(CHANGED)?;
         let d = match part {
             u32::MAX => d.imaging()?,
+            0 if d.startup => return Err(DENIED),
             0 => d.ntfs()?,
             n => d.select(Some(n))?,
         };
@@ -275,7 +281,10 @@ fn serve_session(id: uuid::Uuid) -> Result<()> {
         let _ = pipe.write_all(&[2]);
         return Err(DENIED);
     }
-    let handle = platform::device(&d)?;
+    let Ok((handle, origin)) = platform::device(&d) else {
+        let _ = pipe.write_all(&[3]);
+        return Err(DENIED);
+    };
     lookup()?;
     pipe.write_all(&[1]).map_err(|_| DENIED)?;
     let mut buf = vec![0u8; diskotter_source::MAX_WINDOW + 12288];
@@ -286,7 +295,11 @@ fn serve_session(id: uuid::Uuid) -> Result<()> {
         let size = u32::from_le_bytes(request[8..].try_into().unwrap()) as usize;
         let (base, len, skip) = d.aligned(offset, size)?;
         let data = &mut buf[padding..padding + len];
-        if handle.seek_read(data, base).map_err(|_| CHANGED)? != len {
+        if handle
+            .seek_read(data, base.checked_sub(origin).ok_or(DENIED)?)
+            .map_err(|_| CHANGED)?
+            != len
+        {
             return Err(CHANGED);
         }
         pipe.write_all(&data[skip..skip + size])

@@ -14,6 +14,7 @@ let mode='video',current=null,busy=false,localEnabled=false,liveFolder=false
 function controls(locked){
  busy=locked
  macControls(locked)
+ for(const item of document.querySelectorAll("#local-panel button,#local-panel select,#local-panel input"))item.disabled=locked
  for(const node of document.querySelectorAll('#layout,#back,#next,#open-task,#open-image,[data-action],#validation button'))node.disabled=locked
  el('save').disabled=locked||!search?.export_enabled||!picked.size||picked.size>1000
 
@@ -39,6 +40,7 @@ function select(key){
  discard()
  mode=key
  macSelect(key)
+ localPanel(key)
  el('drives').hidden=!localEnabled||!['deleted','formatted','card'].includes(key)
  el('disk').replaceChildren(localOption(tr('disk.refresh'),''))
  el('scan-disk').disabled=true
@@ -92,8 +94,8 @@ el('refresh-disks').onclick=async()=>{
  el('disk').replaceChildren(localOption(tr('disk.choose'),''))
  try{
    const list=await invoke('physical_disks',{imaging:mode==='card'})
-   for(const row of list)el('disk').add(new Option(row.label,row.id))
-   localText(el('status'),tr(list.length?'source.choose':'disk.empty'))
+   for(const row of list.filter(v=>!v.startup||mode==='deleted'))el('disk').add(new Option(row.label,row.id))
+   localText(el('status'),tr(el('disk').options.length>1?'source.choose':'disk.empty'))
  }catch(e){localText(el('status'),errorMessage(e,'disk.failed'))}
  finally{controls(false)}
 }
@@ -110,8 +112,8 @@ async function run(local=false,diskId=null){
      localText(el('status'),tr('disk.confirm'))
      el('disk').replaceChildren(localOption(tr('disk.refresh'),''))
    }
-   ticket=diskId?await invoke('choose_disk',{id:diskId,mode:mode==='card'?'imaging':mode}):local?await invoke('choose_local_folder'):await invoke('choose',{mode})
-   liveFolder=local
+   ticket=diskId?await invoke('choose_disk',{id:diskId,mode:mode==='card'?'imaging':mode}):local?await invoke('choose_local_folder',{place:local===true?'folder':local}):await invoke('choose',{mode})
+   liveFolder=!!local
    if(!ticket){localText(el('status'),tr('ready'));return}
    current=ticket
    localText(el('source'),tr('source.size',localEnabled&&(diskId||local)?ticket.source_label:tr(mode==='video'?'nav.video':'mac.imageLabel'),localNumber(ticket.length)))
@@ -247,6 +249,7 @@ async function boot(){
 let search=null,visible=[],picked=new Set(),previewGeneration=0,dirs=[]
 function discard(){
  macDiscard()
+ resetHistory()
  const old=current
  current=null
  if(old)invoke('close_job',{id:old.id}).catch(()=>{})
@@ -306,7 +309,8 @@ function renderSearch(out){
  el('files').hidden=false
  out.layouts.forEach((v,i)=>{
    let label
-   if(macModes[mode])label=tr('layout.mac',macLabel,i+1,localNumber(v.candidates.length))
+   if(historyLabel)label=historyLabel
+   else if(macModes[mode])label=tr('layout.mac',macLabel,i+1,localNumber(v.candidates.length))
    else{
      const origin=v.candidates[0]?.origin
      const kind=origin==='silent_avc_excerpt_unverified'?tr('layout.silent'):
@@ -334,7 +338,7 @@ function changeLayout(){
  el('package-toggle').hidden=!macModes[mode]||!layout.candidates.some(f=>macPackage(f))
  el('expand-packages').checked=false
  localText(el('status'),tr('results.count',localNumber(layout.candidates.length)))
- const where=mode==='folder'?scopeDescription():macModes[mode]?macSummary:''
+ const where=historyLabel|| (mode==='folder'?scopeDescription():macModes[mode]?macSummary:'')
  localText(el('report'),joinText('\n',where,
    search.metadata_read?tr('mac.indexBytes',localNumber(search.metadata_read)):'',
    search.skipped_partitions?tr('results.skipped',search.skipped_partitions):'',
@@ -352,7 +356,8 @@ function changeLayout(){
    details.append(summary,list)
    el('report').append(details)
  }
- if(!layout.candidates.length&&mode==='folder')localText(el('resultMsg'),tr('results.empty'))
+ if(!layout.candidates.length&&historyLabel)localText(el('resultMsg'),tr('local.empty'))
+ else if(!layout.candidates.length&&mode==='folder')localText(el('resultMsg'),tr('results.empty'))
  el('category').value=''
  el('origin').replaceChildren(localOption(tr('results.methods'),''))
  for(const key of new Set(files().map(f=>f.origin)))el('origin').add(localOption(term(key),key))
@@ -531,7 +536,7 @@ function refresh(keep=false){
      check.onchange=()=>{for(const n of indices)if(check.checked)picked.add(n);else picked.delete(n);totals()}
      localText(size,inline(localNumber(indices.reduce((sum,n)=>sum+Number(files()[n].length),0)),' B'))
    }
-   if(file.apple&&!packages.has(i))caption=tr('results.tag',term(file.origin),caption)
+   if((file.apple||historyLabel)&&!packages.has(i))caption=tr('results.tag',term(file.origin),caption)
    localText(btn,caption)
    row.append(check,btn,size)
    rows.append(row)
@@ -674,10 +679,11 @@ el('open-task').onclick=async()=>{
  try{
    const hint=await invoke('task_hint')
    if(!hint)return
+   if(hint.input==='history')hint.mode=prefs.mac?'apple':'deleted'
    if(!modes[hint.mode])throw Error()
    select(hint.mode)
    el('mac-recursive').checked=el('mac-deep').checked=hint.recursive!==false
-   el('recursive').checked=hint.recursive!==false
+   el('history-deep').checked=el('recursive').checked=hint.recursive!==false
    const scope=hint.recursive==null?'':tr(hint.recursive?'scope.recursive':'scope.direct')
    localText(el('instructions'),tr('task.instruction',separated(term(hint.input),scope),hint.layout+1,hint.count))
    el('instructions').hidden=false

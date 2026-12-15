@@ -184,8 +184,37 @@ pub fn disk_number(path: &Path) -> Result<u32> {
     }
     Ok(props.DeviceNumber)
 }
-pub(crate) fn device(d: &Disk) -> Result<File> {
+// Reads of mounted NTFS volumes go through the volume handle so an unlocked
+// BitLocker volume is seen through the OS storage stack. Never fall back to
+// the physical boot device. Offsets in the parser stay disk-relative.
+pub(crate) fn device(d: &Disk) -> Result<(File, u64)> {
     d.validate()?;
+    if !d.whole() && d.partitions.len() == 1 {
+        let p = &d.partitions[0];
+        if !p.fs.eq_ignore_ascii_case("NTFS") || (d.startup && p.letter.is_empty()) {
+            return Err(DENIED);
+        }
+        let file = OpenOptions::new()
+            .read(true)
+            .share_mode(3)
+            .open(p.guid.trim_end_matches('\\'))
+            .map_err(|_| DENIED)?;
+        let extents: VOLUME_DISK_EXTENTS = query(&file, IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS)?;
+        let e = extents.Extents[0];
+        let id: STORAGE_DEVICE_NUMBER = query(&file, IOCTL_STORAGE_GET_DEVICE_NUMBER)?;
+        if extents.NumberOfDiskExtents != 1
+            || e.DiskNumber != d.number
+            || id.DeviceNumber != d.number
+            || e.StartingOffset as u64 != p.start
+            || e.ExtentLength as u64 != p.bytes
+        {
+            return Err(CHANGED);
+        }
+        return Ok((file, p.start));
+    }
+    if d.startup {
+        return Err(DENIED);
+    }
     let handle = OpenOptions::new()
         .read(true)
         .share_mode(3)
@@ -205,7 +234,7 @@ pub(crate) fn device(d: &Disk) -> Result<File> {
             return Err(CHANGED);
         }
     }
-    Ok(handle)
+    Ok((handle, 0))
 }
 
 /// Refuse virtual disks, storage pools and layered drives whose backing media
@@ -275,4 +304,91 @@ pub fn finish_image(from: &Path, to: &Path) -> Result<()> {
         return Err("cannot_commit");
     }
     Ok(())
+}
+
+/// Query existing snapshots for one drive without creating a restore point.
+/// Only the OS-supplied shadow device number crosses this boundary.
+pub fn previous_versions(letter: char) -> Result<Vec<(u32, String)>> {
+    if !letter.is_ascii_uppercase() {
+        return Err(DENIED);
+    }
+    let system = system()?;
+    let ps = system.join(r"WindowsPowerShell\v1.0");
+    let script = r#"
+$ErrorActionPreference='Stop'
+$vol=Get-Volume -DriveLetter $env:OTTER_LETTER
+if (!$vol.Path) {throw 'volume unavailable'}
+Get-CimInstance -ClassName Win32_ShadowCopy | Where-Object { $_.VolumeName -eq $vol.Path } |
+  Sort-Object InstallDate -Descending | Select-Object -First 64 | ForEach-Object {
+  if ($_.DeviceObject -match 'HarddiskVolumeShadowCopy([0-9]+)$') {
+    $matches[1] + '|' + $_.InstallDate.ToString('yyyy-MM-dd HH:mm:ss')
+  }
+}
+"#;
+    let result = std::process::Command::new(ps.join("powershell.exe"))
+        .creation_flags(0x08000000)
+        .current_dir(&system)
+        .env("OTTER_LETTER", letter.to_string())
+        .env("PSModulePath", ps.join("Modules"))
+        .args([
+            "-NoLogo",
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            script,
+        ])
+        .output()
+        .map_err(|_| DENIED)?;
+    if !result.status.success() || result.stdout.len() > 8192 {
+        return Err(DENIED);
+    }
+    Ok(String::from_utf8_lossy(&result.stdout)
+        .lines()
+        .filter_map(|l| {
+            let (n, label) = l.split_once('|')?;
+            Some((n.parse().ok()?, label.to_owned()))
+        })
+        .collect())
+}
+
+pub fn user_sid() -> Result<String> {
+    let system = system()?;
+    let output = std::process::Command::new(system.join("whoami.exe"))
+        .creation_flags(0x08000000)
+        .current_dir(system)
+        .args(["/user", "/fo", "csv", "/nh"])
+        .output()
+        .map_err(|_| DENIED)?;
+    let text = String::from_utf8_lossy(&output.stdout);
+    let sid = text
+        .trim()
+        .rsplit(',')
+        .next()
+        .ok_or(DENIED)?
+        .trim_matches('"');
+    if !output.status.success()
+        || !sid.starts_with("S-1-")
+        || !sid[2..].bytes().all(|c| c.is_ascii_digit() || c == b'-')
+    {
+        return Err(DENIED);
+    }
+    Ok(sid.into())
+}
+
+/// Compare the volume and file index on the open handle, including VSS files.
+pub fn file_identity(f: &File) -> Result<(u64, u64)> {
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    // SAFETY: the caller retains the handle for this synchronous query.
+    if unsafe { GetFileInformationByHandle(f.as_raw_handle(), &mut info) } == 0
+        || info.dwFileAttributes
+            & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_OFFLINE | 0x440000)
+            != 0
+        || (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY == 0 && info.nNumberOfLinks != 1)
+    {
+        return Err(DENIED);
+    }
+    Ok((
+        info.dwVolumeSerialNumber as u64,
+        ((info.nFileIndexHigh as u64) << 32) | info.nFileIndexLow as u64,
+    ))
 }

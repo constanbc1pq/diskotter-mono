@@ -27,7 +27,7 @@ def collect(app):
         add(key, pair)
     html = (ui / "index.html").read_text()
     required = set(re.findall(r'data-(?:i18n|placeholder|aria-label)="([^"]+)"', html))
-    for path in ["i18n.js", "main.js", "mac.js"]:
+    for path in ["i18n.js", "main.js", "mac.js", "history.js"]:
         required.update(re.findall(r"\b(?:tr|message)\('([^']+)'(?=\s*[,)])", (ui / path).read_text()))
     if required - rows.keys():
         raise ValueError(f"Untranslated messages: {sorted(required - rows.keys())}")

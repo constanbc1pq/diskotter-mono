@@ -47,6 +47,7 @@ impl Jobs {
             _ => return Err("invalid_scope"),
         };
         let job = Job {
+            history: None,
             mac,
             image,
             id: uuid::Uuid::new_v4().to_string(),
@@ -87,6 +88,7 @@ impl Jobs {
         };
         let id = uuid::Uuid::new_v4().to_string();
         let next = Job {
+            history: None,
             mac,
             id: id.clone(),
             mode: old.mode,

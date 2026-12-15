@@ -63,6 +63,7 @@ use crate::live::Binding;
 #[cfg(target_os = "macos")]
 mod apple;
 pub struct Job {
+    history: Option<Arc<crate::history::History>>,
     #[cfg(target_os = "macos")]
     mac: apple::State,
     #[cfg(windows)]
@@ -83,6 +84,37 @@ pub struct Job {
 #[derive(Default, Clone)]
 pub struct Jobs(Arc<Mutex<Option<Arc<Job>>>>);
 impl Jobs {
+    pub fn open_history(&self, h: crate::history::History) -> Result<Ticket> {
+        let id = uuid::Uuid::new_v4().to_string();
+        let h = Arc::new(h);
+        let job = Job {
+            history: Some(h.clone()),
+            image: h,
+            mode: Mode::Logical,
+            id: id.clone(),
+            #[cfg(windows)]
+            binding: None,
+            #[cfg(target_os = "macos")]
+            mac: Default::default(),
+            image_stamp: None,
+            path: Default::default(),
+            decoder: None,
+            scope: OnceLock::new(),
+            choices: OnceLock::new(),
+            results: Mutex::new(None),
+            stopped: false.into(),
+            started: false.into(),
+            progress: 0.into(),
+        };
+        if let Some(old) = self.0.lock().map_err(|_| "busy")?.replace(Arc::new(job)) {
+            old.stopped.store(true, Ordering::Release);
+        }
+        Ok(Ticket {
+            id,
+            length: "0".into(),
+            source_label: String::new(),
+        })
+    }
     pub fn open(&self, mode: Mode, path: &Path) -> Result<Ticket> {
         if matches!(mode, Mode::Imaging | Mode::Logical)
             || (!cfg!(target_os = "macos")
@@ -105,6 +137,7 @@ impl Jobs {
         }
         let id = uuid::Uuid::new_v4().to_string();
         let job = Arc::new(Job {
+            history: None,
             id: id.clone(),
             image_stamp: path.metadata().and_then(|m| m.modified()).ok(),
             decoder: if mode == Mode::Video && std::env::var_os("DISKOTTER_FFMPEG").is_some() {
@@ -157,6 +190,11 @@ impl Jobs {
         if binding.disk.whole() != (mode == Mode::Imaging) {
             return Err("invalid_mode");
         }
+        if binding.disk.startup
+            && (!matches!(mode, Mode::Deleted | Mode::Folder) || binding.disk.partitions.len() != 1)
+        {
+            return Err("live_volume_only");
+        }
         let source = crate::live::Reader::open(binding.disk.clone())?;
         binding.confirm(&path)?;
         let ticket = Ticket {
@@ -165,6 +203,7 @@ impl Jobs {
             source_label: binding.label(),
         };
         let next = Job {
+            history: None,
             id: ticket.id.clone(),
             mode,
             decoder: None,
@@ -207,6 +246,7 @@ impl Jobs {
             source_label: "Disk image".into(),
         };
         let next = Job {
+            history: None,
             id: ticket.id.clone(),
             mode: prev.mode,
             decoder: None,
@@ -257,6 +297,9 @@ impl Jobs {
 impl Job {
     pub(crate) fn confirm_source(&self) -> Result<()> {
         self.check()?;
+        if let Some(h) = &self.history {
+            h.confirm()?;
+        }
         if let Some(stamp) = self.image_stamp {
             let meta = self.path.metadata().map_err(|_| "source_changed")?;
             if !meta.is_file() || meta.len() != self.len() || meta.modified().ok() != Some(stamp) {
@@ -278,6 +321,10 @@ impl Job {
         use sha2::{Digest, Sha256};
         let mut hash = Sha256::new();
         hash.update(b"DiskOtter/verified-output/v1");
+        if let Some(h) = &self.history {
+            h.confirm()?;
+            hash.update(h.stamp());
+        }
         hash.update(self.len().to_le_bytes());
         #[cfg(target_os = "macos")]
         if let Some(key) = self.mac.key.get() {
@@ -321,7 +368,17 @@ impl Job {
         hash.update(serde_json::to_vec(&(layout, items)).map_err(|_| "report_failed")?);
         Ok(format!("{:x}", hash.finalize()))
     }
+    pub(crate) fn conflicts_with(&self, disk: u32) -> Result<bool> {
+        Ok(self.source_disk()? == disk
+            || self
+                .history
+                .as_ref()
+                .is_some_and(|h| h.original_disk == disk))
+    }
     pub(crate) fn source_disk(&self) -> Result<u32> {
+        if let Some(h) = &self.history {
+            return Ok(h.disk);
+        }
         #[cfg(windows)]
         if let Some(b) = &self.binding {
             return Ok(b.disk.number);
@@ -353,6 +410,9 @@ impl Job {
             .collect())
     }
     pub fn input_type(&self) -> &'static str {
+        if self.history.is_some() {
+            return "history";
+        }
         #[cfg(windows)]
         if self.binding.is_some() {
             return "physical";
@@ -397,10 +457,8 @@ impl Job {
                 let (_, rel, id) = b.scope.as_ref().ok_or("invalid_scope")?;
                 let p = &b.disk.partitions[0];
                 let only = recovery::Partition::open(self, p.start, p.bytes)
-                    .and_then(|v| v.folders())
+                    .and_then(|v| v.folder_by_reference(rel, *id))
                     .map_err(|_| "ntfs_unavailable")?
-                    .into_iter()
-                    .find(|d| d.identifies(rel, *id))
                     .ok_or("directory_changed")?;
                 vec![only]
             } else {
@@ -466,6 +524,23 @@ impl Job {
         Ok((found, 0))
     }
     pub fn run(&self, scope: Option<Selection>) -> Result<Outcome> {
+        if let Some(h) = &self.history {
+            if scope.is_some() || self.started.swap(true, Ordering::AcqRel) {
+                return Err("invalid_scope");
+            }
+            self.scope
+                .set((0, "history".into(), h.recursive))
+                .map_err(|_| "invalid_scope")?;
+            let layout = h.scan(self, || self.check())?;
+            self.confirm_source()?;
+            let layouts = serde_json::json!([&layout]);
+            *self.results.lock().map_err(|_| "busy")? = Some(Arc::new(vec![layout]));
+            return Ok(Outcome::Search {
+                layouts,
+                skipped_partitions: 0,
+                export_enabled: true,
+            });
+        }
         if matches!(
             self.mode,
             Mode::Apple | Mode::Research | Mode::Anonymous | Mode::Logical | Mode::Imaging
