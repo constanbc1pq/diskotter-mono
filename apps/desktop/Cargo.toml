@@ -1,6 +1,6 @@
 [package]
 name = "diskotter-desktop"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 publish = false
 [build-dependencies]
@@ -13,7 +13,10 @@ serde = {version="1",features=["derive"]}
 serde_json = "1"
 
 diskotter-inspect = { path = "../../crates/inspect" }
-uuid = {version="1",features=["v4"]}
+uuid = {version="1",features=["v4","serde"]}
+diskotter-delivery = { path = "../../crates/delivery" }
+ed25519-dalek = "2"
+reqwest = { version = "0.12", default-features = false, features = ["blocking","json","rustls-tls"] }
 diskotter-ntfs = { path = "../../crates/ntfs" }
 sha2 = "0.10"
 tempfile = "3"

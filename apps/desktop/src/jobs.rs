@@ -12,7 +12,7 @@ use std::{
     },
 };
 type Result<T> = std::result::Result<T, &'static str>;
-#[derive(Clone, Copy, Deserialize, Debug, PartialEq)]
+#[derive(Clone, Copy, Serialize, Deserialize, Debug, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub enum Mode {
     Video,
@@ -60,12 +60,12 @@ pub struct Job {
     #[cfg(windows)]
     binding: Option<Binding>,
     id: String,
-    mode: Mode,
+    pub(crate) mode: Mode,
     image: Arc<dyn Source>,
     decoder: Option<std::fs::File>,
     image_stamp: Option<std::time::SystemTime>,
     choices: OnceLock<Arc<Vec<recovery::Folder>>>,
-    scope: OnceLock<(u64, String, bool)>,
+    pub(crate) scope: OnceLock<(u64, String, bool)>,
     pub(crate) path: std::path::PathBuf,
     results: Mutex<Option<Arc<Vec<Layout>>>>,
     stopped: AtomicBool,
@@ -247,6 +247,9 @@ impl Job {
         self.check()
     }
     pub(crate) fn batch_key(&self, layout: &Layout, items: &[usize]) -> Result<String> {
+        Ok(self.batch_hash(layout, items)?[..24].to_owned())
+    }
+    pub(crate) fn batch_hash(&self, layout: &Layout, items: &[usize]) -> Result<String> {
         use sha2::{Digest, Sha256};
         let mut hash = Sha256::new();
         hash.update(b"DiskOtter/verified-output/v1");
@@ -286,7 +289,7 @@ impl Job {
             hash.update(b.disk.fingerprint());
         }
         hash.update(serde_json::to_vec(&(layout, items)).map_err(|_| "report_failed")?);
-        Ok(format!("{:x}", hash.finalize())[..24].to_owned())
+        Ok(format!("{:x}", hash.finalize()))
     }
     pub(crate) fn source_disk(&self) -> Result<u32> {
         #[cfg(windows)]
@@ -309,6 +312,13 @@ impl Job {
             .iter()
             .map(|n| format!("{n:02x}"))
             .collect())
+    }
+    pub fn input_type(&self) -> &'static str {
+        #[cfg(windows)]
+        if self.binding.is_some() {
+            return "physical";
+        }
+        "image"
     }
     pub fn progress(&self) -> String {
         self.progress.load(Ordering::Relaxed).to_string()

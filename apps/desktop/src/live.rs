@@ -18,6 +18,16 @@ fn choices() -> &'static Mutex<HashMap<String, Disk>> {
     CHOICES.get_or_init(Default::default)
 }
 
+fn allowed(d: &Disk) -> bool {
+    let c = crate::session::settings();
+    !c.disabled_buses
+        .iter()
+        .any(|v| v.eq_ignore_ascii_case(&d.bus))
+        && !c
+            .disabled_models
+            .iter()
+            .any(|v| v.eq_ignore_ascii_case(d.model.trim()))
+}
 pub fn list(imaging: bool) -> Result<Vec<Choice>> {
     let mut cache = HashMap::new();
     let mut rows = Vec::new();
@@ -26,7 +36,7 @@ pub fn list(imaging: bool) -> Result<Vec<Choice>> {
         cache.insert(id.clone(), disk);
         rows.push(Choice { id, label });
     };
-    for d in inventory()? {
+    for d in inventory()?.into_iter().filter(allowed) {
         let ntfs = d
             .partitions
             .iter()
@@ -116,6 +126,9 @@ impl Binding {
             .into_iter()
             .find(|d| d.number == number)
             .ok_or(DENIED)?;
+        if !allowed(&d) {
+            return Err("device_disabled");
+        }
         let p = d
             .partitions
             .iter()
@@ -143,7 +156,7 @@ impl Binding {
             now.ntfs()?
                 .select((d.partitions.len() == 1).then_some(d.partitions[0].number))?
         };
-        if &now != d {
+        if !allowed(&now) || &now != d {
             return Err(CHANGED);
         }
         Ok(())

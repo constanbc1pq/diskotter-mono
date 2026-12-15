@@ -41,3 +41,9 @@ section{min-width:0}#files{padding:20px}select,input[type=search]{min-width:0;bo
 #folder [role=option]{padding:0 12px;font-size:14px;line-height:30px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
 #folder [aria-selected=true]{background:#ddf5ed}#folder [role=option]:hover,#folder:focus .active{background:#106a57;color:#fff}
 #clear-picks{font-size:13px;padding:6px 9px}
+
+#instructions,#validation,#license{background:#eff7f3;padding:14px 16px;margin:14px 0;border-radius:10px;line-height:1.55;font-size:14px}
+#validation ol{max-height:210px;overflow:auto;padding-left:22px;overflow-wrap:anywhere}
+#validation button,#seek button{font-size:13px;padding:5px 8px;margin:4px}
+#license textarea{width:100%;height:80px}#support,#instructions{overflow-wrap:anywhere}
+aside details{padding-top:14px;font-size:13px}summary{cursor:pointer}

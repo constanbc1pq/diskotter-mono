@@ -7,5 +7,13 @@
   "windows_publisher_thumbprint": "",
   "apple_team_id": "",
   "purchase_enabled": false,
-  "approved_configurations": []
+  "approved_configurations": [],
+  "export_policy": "preview",
+  "disabled_buses": [],
+  "disabled_models": [],
+  "disabled_configurations": [],
+  "web_copy_enabled": true,
+  "feedback_url": "",
+  "demo_url": "",
+  "rollout_percent": 0
 }

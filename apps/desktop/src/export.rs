@@ -159,7 +159,18 @@ fn save_batch(dir: &Path, dest: u32, batch: &Batch) -> Result<()> {
     out.persist_noclobber(path).map_err(|_| "cannot_commit")?;
     Ok(())
 }
-pub fn save(job: &Job, layout: usize, mut items: Vec<usize>, dir: &Path) -> Result<usize> {
+pub struct Workspace {
+    pub folder: std::path::PathBuf,
+    pub destination: u32,
+    pub hash: String,
+}
+pub fn prepare(
+    job: &Job,
+    layout: usize,
+    items: &[usize],
+    dir: &Path,
+    create: bool,
+) -> Result<Workspace> {
     let layouts = job.results()?;
     let entries = &layouts.get(layout).ok_or("invalid_selection")?.candidates;
     job.confirm_source()?;
@@ -168,10 +179,25 @@ pub fn save(job: &Job, layout: usize, mut items: Vec<usize>, dir: &Path) -> Resu
     if !target.is_dir() || disk(&target)? != destination || destination == job.source_disk()? {
         return Err("same_disk");
     }
-    items.sort_unstable();
-    items.dedup();
-    let key = job.batch_key(&layouts[layout], &items)?;
-    let folder = target.join(format!("DiskOtter-{key}"));
+    if items.is_empty()
+        || items.len() > 1000
+        || items.windows(2).any(|w| w[0] >= w[1])
+        || items.iter().any(|&i| i >= entries.len())
+    {
+        return Err("invalid_selection");
+    }
+    let hash = job.batch_hash(&layouts[layout], items)?;
+    let key = hash[..24].to_string();
+    let name = format!("DiskOtter-{key}");
+    let folder = if target.file_name().is_some_and(|n| n == name.as_str()) {
+        target.clone()
+    } else {
+        target.join(name)
+    };
+    if !create && !folder.join(BATCH).is_file() {
+        return Err("invalid_batch");
+    }
+
     job.confirm_source()?;
     if disk(&target)? != destination {
         return Err("unknown_disk");
@@ -181,7 +207,7 @@ pub fn save(job: &Job, layout: usize, mut items: Vec<usize>, dir: &Path) -> Resu
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
         _ => return Err("cannot_create"),
     }
-    if !folder.is_dir() || disk(&folder)? != destination {
+    if folder.is_symlink() || !folder.is_dir() || disk(&folder)? != destination {
         return Err("unknown_disk");
     }
     save_batch(
@@ -189,10 +215,28 @@ pub fn save(job: &Job, layout: usize, mut items: Vec<usize>, dir: &Path) -> Resu
         destination,
         &Batch {
             version: 1,
-            selection: items.clone(),
+            selection: items.to_vec(),
             key,
         },
     )?;
+
+    Ok(Workspace {
+        folder,
+        destination,
+        hash,
+    })
+}
+pub fn save(job: &Job, layout: usize, mut items: Vec<usize>, dir: &Path) -> Result<usize> {
+    items.sort_unstable();
+    items.dedup();
+    let Workspace {
+        folder,
+        destination,
+        ..
+    } = prepare(job, layout, &items, dir, true)?;
+    let target = folder.clone();
+    let layouts = job.results()?;
+    let entries = &layouts[layout].candidates;
     let mut required = 1u64 << 20;
     let mut pending = vec![];
     let mut verified = vec![];
@@ -263,7 +307,7 @@ pub fn save(job: &Job, layout: usize, mut items: Vec<usize>, dir: &Path) -> Resu
         part.as_file_mut().sync_all().map_err(|_| "write_failed")?;
         part.rewind().map_err(|_| "verify_failed")?;
         verify_bytes(job, &mut part, &entry.sha256)?;
-        job.check()?;
+        job.confirm_source()?;
         if disk(&folder)? != destination {
             return Err("unknown_disk");
         }
@@ -281,7 +325,7 @@ pub fn save(job: &Job, layout: usize, mut items: Vec<usize>, dir: &Path) -> Resu
         file.write_all(&report)
             .and_then(|_| file.as_file().sync_all())
             .map_err(|_| "report_failed")?;
-        job.check()?;
+        job.confirm_source()?;
         if disk(&folder)? != destination {
             return Err("unknown_disk");
         }
@@ -389,6 +433,11 @@ pub fn image(job: &Job, dir: &Path) -> Result<String> {
             file.sync_data().map_err(|_| "write_failed")?;
             record("paused", offset, 0, None)?;
             return Err("cancelled");
+        }
+        if offset % (256 << 20) == 0 && (job.confirm_source().is_err() || disk(&target) != Ok(dest))
+        {
+            let _ = record("device_changed", offset, 0, None);
+            return Err("device_changed");
         }
         let left = if offset < prior {
             prior - offset

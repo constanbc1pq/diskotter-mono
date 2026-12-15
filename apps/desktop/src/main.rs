@@ -6,6 +6,7 @@ mod jobs;
 mod live;
 #[cfg(target_os = "macos")]
 mod mac;
+mod session;
 use jobs::{Jobs, Mode, Outcome, Selection, Ticket};
 use tauri::State;
 fn smoke() -> bool {
@@ -161,6 +162,7 @@ async fn preview(
 ) -> Result<serde_json::Value, &'static str> {
     let j = jobs.find(&id)?;
     tauri::async_runtime::spawn_blocking(move || {
+        j.confirm_source()?;
         let data = j.results()?;
         let file = data
             .get(layout)
@@ -185,6 +187,7 @@ async fn preview_media(
 ) -> Result<tauri::ipc::Response, &'static str> {
     let j = jobs.find(&id)?;
     let bytes = tauri::async_runtime::spawn_blocking(move || {
+        j.confirm_source()?;
         let data = j.results()?;
         let f = data
             .get(layout)
@@ -245,6 +248,92 @@ async fn load_batch(
         Err("windows_only")
     }
 }
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct Hint {
+    version: u8,
+    mode: Mode,
+    input: String,
+    layout: usize,
+    recursive: Option<bool>,
+    count: usize,
+}
+
+#[tauri::command]
+async fn task_hint() -> Result<Option<Hint>, &'static str> {
+    use std::io::Read;
+    let Some(dir) = rfd::AsyncFileDialog::new()
+        .set_title("Choose a saved DiskOtter task")
+        .pick_folder()
+        .await
+    else {
+        return Ok(None);
+    };
+    let file = dir.path().join("scan.json");
+    if !file.is_file() || file.is_symlink() {
+        return Err("invalid_batch");
+    }
+    let f = std::fs::File::open(file).map_err(|_| "invalid_batch")?;
+    let hint: Hint = serde_json::from_reader(f.take(1024)).map_err(|_| "invalid_batch")?;
+    if hint.version != 2
+        || hint.layout > 65535
+        || !(1..=1000).contains(&hint.count)
+        || !matches!(hint.input.as_str(), "physical" | "image")
+        || matches!(hint.mode, Mode::Video | Mode::Imaging)
+        || hint.recursive.is_some() != (hint.mode == Mode::Folder)
+    {
+        return Err("invalid_batch");
+    }
+    Ok(Some(hint))
+}
+#[tauri::command]
+fn preferences() -> serde_json::Value {
+    session::public()
+}
+
+#[tauri::command]
+async fn batch_action(
+    id: String,
+    layout: usize,
+    items: Vec<usize>,
+    action: String,
+    jobs: State<'_, Jobs>,
+) -> Result<Option<serde_json::Value>, &'static str> {
+    let job = jobs.find(&id)?;
+    if items.is_empty() || items.len() > 1000 {
+        return Err("invalid_selection");
+    }
+    let title = if action == "check" {
+        "Save the task and validation journal on another physical drive"
+    } else {
+        "Select the original DiskOtter batch folder"
+    };
+    let Some(dir) = rfd::AsyncFileDialog::new()
+        .set_title(title)
+        .pick_folder()
+        .await
+    else {
+        return Ok(None);
+    };
+    let target = if action == "retry" {
+        let Some(out) = rfd::AsyncFileDialog::new()
+            .set_title("Select a copy destination on a separate drive")
+            .pick_folder()
+            .await
+        else {
+            return Ok(None);
+        };
+        Some(out.path().to_owned())
+    } else {
+        None
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        session::handle(&job, layout, items, dir.path(), &action, target.as_deref())
+    })
+    .await
+    .map_err(|_| "worker_failed")?
+    .map(Some)
+}
 #[tauri::command]
 async fn save_candidates(
     id: String,
@@ -253,6 +342,9 @@ async fn save_candidates(
     jobs: State<'_, Jobs>,
 ) -> Result<usize, &'static str> {
     let job = jobs.find(&id)?;
+    if session::settings().export_policy != "preview" {
+        return Err("authorization_required");
+    }
     if !cfg!(any(windows, target_os = "macos")) {
         return Err("windows_only");
     }
@@ -306,6 +398,9 @@ fn main() {
         .manage(Jobs::default())
         .invoke_handler(tauri::generate_handler![
             workspace_ready,
+            preferences,
+            task_hint,
+            batch_action,
             smoke_done,
             choose,
             local_folder_enabled,

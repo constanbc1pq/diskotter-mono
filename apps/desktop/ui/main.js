@@ -12,6 +12,9 @@ const modes={
 let mode='video',current=null,busy=false,localEnabled=false,liveFolder=false
 function controls(locked){
  busy=locked
+ for(const node of document.querySelectorAll('#layout,#back,#next,#open-task,#open-image,[data-action],#validation button'))node.disabled=locked
+ el('save').disabled=locked||!picked.size
+
  el('disk').disabled=el('refresh-disks').disabled=locked
  el('scan-disk').disabled=locked||!el('disk').value
  el('resume').disabled=locked
@@ -27,6 +30,9 @@ function controls(locked){
  document.querySelectorAll('[data-mode]').forEach(b=>b.disabled=locked)
 }
 function select(key){
+ el('instructions').hidden=true
+ el('open-image').hidden=true
+
  discard()
  mode=key
  el('drives').hidden=!localEnabled||!['deleted','formatted','card'].includes(key)
@@ -58,6 +64,21 @@ function render(out){
  }
 }
 const accessErrors={
+ device_disabled:'This device model or bus is disabled. Use an existing verified image.',
+ cannot_create:'Cannot create a file on this target. Choose a writable folder on another physical disk.',
+ write_failed:'Write failed. Check the free space and reconnect the target. Completed copies will be rechecked.',
+ invalid_batch:'This task does not match the scan, layout, depth or selection. Choose the original batch folder.',
+ invalid_authorization:'Receipt mismatch. Keep the original task and contact support for review.',
+ refunded:'Refund confirmed. This receipt cannot authorize another export.',
+ order_review:'Order needs review. Use Sync before starting any other checkout.',
+ not_delivered:'Finish an authorized export before sharing confirmation.',
+ unpaid:'No local receipt yet. Sync the original order.',
+ use_retry:'This task already has a receipt. Use Export with saved receipt.',
+ checkout_disabled:'Checkout is unavailable. Previous receipts can be retried offline.',
+ offline:'Cannot reach the merchant. Retry with a saved receipt or sync later.',
+ ineligible:'Insufficient evidence, storage or approval for this batch. No order was created.',
+ source_changed:'Source identity, contents or allocation changed. Scan again.',
+
  already_exists:'An image already exists. Choose another folder to start a new copy.',
  checkpoint_mismatch:'Source bytes differ from the saved prefix. The partial image was left untouched.',
  same_disk:'Choose a destination on another physical disk.',
@@ -135,6 +156,9 @@ async function run(local=false,diskId=null){
      if(current===ticket){
        el('status').textContent=receipt?'Image verified':'Imaging cancelled'
        el('report').textContent=receipt||''
+       el('open-image').hidden=!receipt
+       el('open-image').onclick=()=>{el('open-image').hidden=true;run()}
+
      }
      return
    }
@@ -165,7 +189,15 @@ el('cancel').onclick=()=>{
  el('status').textContent='Cancelled · previously saved copies remain on the destination.'
  invoke('close_job',{id}).catch(()=>{})
 }
+let prefs={},lastSelection=''
 async function boot(){
+ prefs=await invoke('preferences')
+ el('version').textContent='DiskOtter '+prefs.version+(prefs.preview?' · Free preview':' · Licensed export')
+ el('support').textContent=[prefs.support,prefs.feedback].filter(v=>v?.startsWith('https://')).join(' · ')||'Support links are not configured in this build.'
+ el('save').hidden=!prefs.preview
+ el('license').hidden=!prefs.can_retry
+ document.querySelector('[data-action="begin"]').hidden=!prefs.can_buy
+
  const smoke=await invoke('workspace_ready')
  localEnabled=await invoke('local_folder_enabled')
  select(localEnabled?'deleted':'video')
@@ -239,6 +271,7 @@ function discard(){
 }
 let objectURL
 function clearMedia(){
+ el('joins').replaceChildren()
  el('trace').hidden=true
  el('trace').replaceChildren()
  if(objectURL)URL.revokeObjectURL(objectURL)
@@ -252,6 +285,7 @@ for(const btn of document.querySelectorAll('[data-at]'))btn.onclick=()=>{
  if(v&&Number.isFinite(v.duration))v.currentTime=Number(btn.dataset.at)*v.duration
 }
 function clearResults(){
+ el('validation').hidden=el('checkout').hidden=true
  clearMedia()
  search=null
  previewGeneration++
@@ -378,6 +412,14 @@ directoryBox.onkeydown=e=>{
 }
 el('clear-picks').onclick=()=>{if(!busy&&search){picked.clear();refresh(true)}}
 function totals(){
+ const selection=[current?.id,layoutIndex(),...[...picked].sort((a,b)=>a-b)].join('-')
+ if(selection!==lastSelection){
+   el('validation').hidden=el('checkout').hidden=true
+   el('checkout').value=''
+   lastSelection=selection
+ }
+ for(const node of document.querySelectorAll('[data-action]'))node.disabled=busy||!picked.size||picked.size>1000||!search?.export_enabled
+
  const bytes=[...picked].reduce((n,i)=>n+Number(files()[i].length),0)
  el('count').textContent=picked.size+' selected · '+(bytes/1048576).toFixed(2)+' MiB · '+visible.length+' shown'
  el('clear-picks').disabled=busy||!picked.size
@@ -534,6 +576,15 @@ async function preview(item){
  if(!photo){
    media.setAttribute('controlsList','nodownload noremoteplayback')
    media.controls=true
+   let position=0
+   for(const [start,end] of reply.spans[1].slice(0,-1)){
+     position+=Number(BigInt(end)-BigInt(start))
+     const btn=document.createElement('button'),at=position/Number(f.length)
+     btn.textContent='Near join '+Math.round(at*100)+'%'
+     btn.title='Approximate position by byte offset. Inspect both sides of the join.'
+     btn.onclick=()=>{if(Number.isFinite(media.duration))media.currentTime=Math.max(0,at*media.duration-1)}
+     el('joins').append(btn)
+   }
    media.muted=true
    media.preload='metadata'
  }else media.alt='Selected JPEG preview'
@@ -550,6 +601,49 @@ el('layout').onchange=changeLayout
 el('all').onchange=()=>{
  for(const i of visible)if(el('all').checked)picked.add(i);else picked.delete(i)
  refresh(true)
+}
+el('open-task').onclick=async()=>{
+ if(busy)return
+ controls(true)
+ try{
+   const hint=await invoke('task_hint')
+   if(!hint)return
+   select(hint.mode)
+   el('recursive').checked=hint.recursive!==false
+   const scope=hint.mode==='folder'?(hint.recursive?' including subfolders':' without subfolders'):''
+   el('instructions').textContent='Rescan the same '+hint.input+scope+'. Choose record set '+(hint.layout+1)+' and Load previous selection from this batch. DiskOtter will recheck all '+hint.count+' selections.'
+   el('instructions').hidden=false
+ }catch{el('status').textContent='Choose a task folder containing scan.json. For older batches, rescan and use Load previous selection.'}
+ finally{controls(false);if(search)totals()}
+}
+for(const btn of document.querySelectorAll('[data-action]'))btn.onclick=async()=>{
+ if(!current||busy||!picked.size)return
+ const id=current.id,action=btn.dataset.action,msg=el('resultMsg'),box=el('validation')
+ controls(true)
+ el('checkout').hidden=true
+ msg.textContent=action==='check'?'Choose another physical disk. Checking each item and saving the task…':'Choose the original saved task…'
+ try{
+   const result=await invoke('batch_action',{id,action,layout:layoutIndex(),items:[...picked]})
+   if(current?.id!==id)return
+   if(!result){msg.textContent='Cancelled.';return}
+   if(result.state==='Checked'){
+     box.hidden=false
+     const list=document.createElement('ol'),title=document.createElement('b')
+     title.textContent='DiskOtter-'+result.batch+' · '+result.configuration
+     box.replaceChildren(title,list)
+     for(const row of result.rows){
+       const li=document.createElement('li')
+       li.textContent=[files()[row.item].name,row.matched?'Hash matched':'Read or hash failed',row.result.replaceAll('_',' '),row.thumbnail?'Embedded image':'',row.decode?.status].filter(Boolean).join(' · ')
+       list.append(li)
+     }
+     msg.textContent='Task saved. '+(Number(result.bytes)/1048576).toFixed(2)+' MiB selected · '+(Number(result.space)/1048576).toFixed(0)+' MiB free. '+(!result.enough?'Choose a larger target. ':result.eligible?'Eligible for test checkout. ':'No purchase available. ')+'A hash match verifies only the selected bytes.'
+   }else{
+     const labels={Paid:'Authorized. Export separately with the receipt.',Pending:'Pending. Sync after checkout.',Failed:'Payment failed. Contact support for review.',Cancelled:'Order cancelled.',Refunded:'Refund confirmed. Receipt disabled.',Saved:'Verified copies saved. Confirmation is optional.'}
+     msg.textContent=(result.delivered?'Delivery confirmation recorded. ':labels[result.state]||result.state)+' · Order '+result.order
+     if(result.checkout){el('checkout').hidden=false;el('checkout').value=result.checkout;el('checkout').select();msg.textContent+=' · Copy this Stripe link to your browser.'}
+   }
+ }catch(e){if(current?.id===id)msg.textContent=(accessErrors[e]||'Stopped. Keep completed files and retry.')+(action==='retry'?' Use the original receipt. If retry fails, request support or a refund.':'')}
+ finally{controls(false);if(search)totals()}
 }
 el('resume').onclick=async()=>{
  if(!current||busy||!search)return

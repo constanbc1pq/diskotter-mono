@@ -51,6 +51,21 @@ jobs:
       - name: Build Windows preview
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: cargo build --release --locked --manifest-path apps/desktop/Cargo.toml
+      - name: Build per-user Windows installer
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        shell: pwsh
+        run: |
+          if (!(Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe") -and !(Get-Command ISCC.exe -ErrorAction SilentlyContinue)) {
+            choco install innosetup --yes --no-progress
+          }
+          ./apps/release/package.ps1
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          name: DiskOtter-Windows-setup-preview
+          path: apps/desktop/target/package/DiskOtter-Setup-x64.exe
+          if-no-files-found: error
+          retention-days: 3
       - uses: actions/upload-artifact@v4
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         with:
