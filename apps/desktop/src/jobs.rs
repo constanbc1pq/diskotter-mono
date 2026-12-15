@@ -234,6 +234,12 @@ impl Jobs {
 impl Job {
     pub(crate) fn confirm_source(&self) -> Result<()> {
         self.check()?;
+        if let Some(stamp) = self.image_stamp {
+            let meta = self.path.metadata().map_err(|_| "source_changed")?;
+            if !meta.is_file() || meta.len() != self.len() || meta.modified().ok() != Some(stamp) {
+                return Err("source_changed");
+            }
+        }
         #[cfg(windows)]
         if let Some(binding) = &self.binding {
             binding.confirm(&self.path)?;

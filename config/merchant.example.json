@@ -1,0 +1,8 @@
+{
+  "stripe_test_key": "",
+  "stripe_webhook_secret": "",
+  "receipt_seed_hex": "",
+  "return_origin": "",
+  "enable_new_test_orders": false,
+  "quote": "Usd29"
+}

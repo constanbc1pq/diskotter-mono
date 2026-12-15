@@ -189,22 +189,32 @@ fn solve(
         return None;
     }
     let mut fixed = vec![(0, start / unit)];
-    let mut movie = start;
+    let mut movie = 0;
+    let mut split_tail = None;
     let total = if front {
         end
     } else {
         let mut options = movies.iter().copied().filter(|p| p % unit == end % unit);
         let m = options.next()?;
-        movie = m;
+        movie = end;
         if options.next().is_some() {
             return None;
         }
         let n = word(raw, m)?;
-        if n < 16 || n > 16 << 20 || m + n > raw.len() {
+        if n < 16 || n > 16 << 20 {
             return None;
         }
-        for j in 0..(m % unit + n).div_ceil(unit) {
-            fixed.push((end / unit + j, m / unit + j));
+        let clusters = (m % unit + n).div_ceil(unit);
+        if clusters == 2 {
+            fixed.push((end / unit, m / unit));
+            split_tail = Some(end / unit + 1);
+        } else {
+            if m + n > raw.len() {
+                return None;
+            }
+            for j in 0..clusters {
+                fixed.push((end / unit + j, m / unit + j));
+            }
         }
         end + n
     };
@@ -221,17 +231,52 @@ fn solve(
             return None;
         }
     }
-    let parsed = inspect(total as u64, |off, n| {
+    let mapped = |slots: &[Option<usize>], off: usize, n: usize| {
+        if off.checked_add(n)? > total {
+            return None;
+        }
         let mut out = Vec::with_capacity(n);
-        let mut cur = off as usize;
+        let mut cur = off;
         while out.len() < n {
             let phys = slots[cur / unit]? * unit + cur % unit;
             let size = (unit - cur % unit).min(n - out.len());
-            out.extend(raw.get(phys..phys + size)?);
+            out.extend_from_slice(raw.get(phys..phys + size)?);
             cur += size;
         }
         Some(out)
-    });
+    };
+    let parse =
+        |slots: &[Option<usize>]| inspect(total as u64, |off, n| mapped(slots, off as usize, n));
+    // A fragmented two-block tail index cannot assume physical adjacency.
+    // Require a unique continuation that satisfies the complete track tables.
+    // Charge the full search up front so a truncated search never wins.
+    if let Some(logical) = split_tail {
+        let trials = raw.len() / unit;
+        if trials > 4096 {
+            return None;
+        }
+        let cost = ((total - movie).div_ceil(32).max(128) as u64).checked_mul(trials as u64)?;
+        *budget = budget.checked_sub(cost)?;
+        let mut best = None;
+        for k in 0..trials {
+            if k % 32 == 0 && !active() {
+                return None;
+            }
+            if taken.contains(&k) {
+                continue;
+            }
+            slots[logical] = Some(k);
+            if parse(&slots).report.checks.structure == Status::StructureReadable
+                && best.replace(k).is_some()
+            {
+                return None;
+            }
+        }
+        let k = best?;
+        slots[logical] = Some(k);
+        taken.insert(k);
+    }
+    let parsed = parse(&slots);
     if parsed.report.checks.structure != Status::StructureReadable {
         return None;
     }
@@ -281,7 +326,15 @@ fn solve(
         if video.len() != 1 || slots.iter().flatten().count() < 2 {
             return None;
         }
-        let config = annex_config(raw.get(movie..(movie + unit).min(raw.len()))?)?;
+        let config = annex_config(&mapped(
+            &slots,
+            movie,
+            if front {
+                unit.min(total)
+            } else {
+                total - movie
+            },
+        )?)?;
         let mut pieces = vec![];
         let mut current: Option<Clip> = None;
         for (i, &(_, off, len)) in parsed

@@ -23,7 +23,8 @@ impl Evidence {
         }
     }
 }
-fn xml(bytes: &[u8], root: &[u8], child: &[u8]) -> Option<Vec<String>> {
+type Attributes = BTreeMap<String, String>;
+fn xml(bytes: &[u8], root: &[u8], child: &[u8]) -> Option<Vec<Attributes>> {
     use quick_xml::{events::Event, Reader};
     let mut reader = Reader::from_reader(bytes);
     let mut depth = 0u32;
@@ -37,6 +38,10 @@ fn xml(bytes: &[u8], root: &[u8], child: &[u8]) -> Option<Vec<String>> {
         }
         match &event {
             Event::DocType(_) => return None,
+            Event::Text(v) if depth == 0 && !v.as_ref().iter().all(u8::is_ascii_whitespace) => {
+                return None
+            }
+            Event::CData(_) if depth == 0 => return None,
             Event::Start(node) | Event::Empty(node) => {
                 if depth == 0 {
                     if seen || node.local_name().as_ref() != root {
@@ -46,15 +51,33 @@ fn xml(bytes: &[u8], root: &[u8], child: &[u8]) -> Option<Vec<String>> {
                 }
                 if node.local_name().as_ref() == child {
                     found = true;
+                    if references.len() >= 8192 || depth == 0 {
+                        return None;
+                    }
+                    let mut attrs = Attributes::new();
                     for a in node.attributes() {
                         let a = a.ok()?;
-                        if matches!(a.key.as_ref(), b"Target" | b"PartName" | b"r:id") {
-                            if references.len() >= 8192 {
+                        let key = std::str::from_utf8(a.key.as_ref()).ok()?;
+                        if matches!(
+                            key,
+                            "Target"
+                                | "PartName"
+                                | "r:id"
+                                | "Type"
+                                | "Id"
+                                | "ContentType"
+                                | "TargetMode"
+                        ) {
+                            if a.value.len() > 4096 {
                                 return None;
                             }
-                            references.push(std::str::from_utf8(&a.value).ok()?.to_owned());
+                            let v = std::str::from_utf8(&a.value).ok()?;
+                            if attrs.insert(key.to_owned(), v.to_owned()).is_some() {
+                                return None;
+                            }
                         }
                     }
+                    references.push(attrs);
                 }
             }
             Event::Eof => break,
@@ -81,6 +104,7 @@ fn package(bytes: &[u8]) -> Option<&'static str> {
         let name = file.name().to_owned();
         if file.enclosed_name().is_none()
             || name.contains(['\\', ':'])
+            || name.split('/').any(|v| matches!(v, "." | ".."))
             || file.is_symlink()
             || file.encrypted()
             || entries.contains_key(&name)
@@ -108,32 +132,96 @@ fn package(bytes: &[u8]) -> Option<&'static str> {
         b"Relationships",
         b"Relationship",
     )?;
-    let main = |p: &str| {
-        types.iter().any(|v| v.trim_start_matches('/') == p)
-            && rels.iter().any(|v| v.trim_start_matches('/') == p)
+    let is_rel = |r: &Attributes, kind: &str| {
+        r.get("Type").is_some_and(|s| {
+            s.strip_prefix("http://schemas.openxmlformats.org/officeDocument/2006/relationships/")
+                == Some(kind)
+                || s.strip_prefix("http://purl.oclc.org/ooxml/officeDocument/relationships/")
+                    == Some(kind)
+        })
     };
-    if main("word/document.xml") {
-        xml(entries.get("word/document.xml")?, b"document", b"body")?;
+    let mut roots = rels.iter().filter(|r| is_rel(r, "officeDocument"));
+    let root = roots.next()?;
+    if roots.next().is_some() || root.contains_key("TargetMode") {
+        return None;
+    }
+    let path = root.get("Target")?.trim_start_matches('/');
+    let content_type = |path: &str, kind: &str| {
+        let mut matching = types.iter().filter(|v| {
+            v.get("PartName")
+                .is_some_and(|p| p.strip_prefix('/') == Some(path))
+        });
+        let ok = matching
+            .next()
+            .and_then(|r| r.get("ContentType"))
+            .is_some_and(|s| {
+                s.strip_prefix("application/vnd.openxmlformats-officedocument.") == Some(kind)
+            });
+        ok && matching.next().is_none()
+    };
+    if path == "word/document.xml" && content_type(path, "wordprocessingml.document.main+xml") {
+        let body = xml(entries.get(path)?, b"document", b"body")?;
+        if body.len() != 1 {
+            return None;
+        }
+        if let Some(refs) = entries.get("word/_rels/document.xml.rels") {
+            for r in xml(refs, b"Relationships", b"Relationship")? {
+                if !is_rel(&r, "image") {
+                    continue;
+                }
+                if r.contains_key("TargetMode") {
+                    return None;
+                }
+                let target = r.get("Target")?;
+                let name = if target.starts_with('/') {
+                    target[1..].to_owned()
+                } else {
+                    format!("word/{target}")
+                };
+                if entries.get(&name)?.is_empty() {
+                    return None;
+                }
+            }
+        }
         return Some("DOCX");
     }
-    if main("xl/workbook.xml") {
-        let sheets = xml(entries.get("xl/workbook.xml")?, b"workbook", b"sheet")?;
+    if path == "xl/workbook.xml" && content_type(path, "spreadsheetml.sheet.main+xml") {
+        let sheets = xml(entries.get(path)?, b"workbook", b"sheet")?;
         let targets = xml(
             entries.get("xl/_rels/workbook.xml.rels")?,
             b"Relationships",
             b"Relationship",
         )?;
-        let mut count = 0;
-        for target in targets {
-            let p = target.trim_start_matches('/').trim_start_matches("xl/");
-            if p.starts_with("worksheets/") {
-                xml(entries.get(&format!("xl/{p}"))?, b"worksheet", b"sheetData")?;
-                count += 1;
+        let mut ids = BTreeMap::new();
+        let mut visited = std::collections::BTreeSet::new();
+        for r in &targets {
+            if ids.insert(r.get("Id")?, r).is_some() {
+                return None;
             }
         }
-        if count > 0 && sheets.len() == count {
-            return Some("XLSX");
+        for sheet in sheets {
+            let r = ids.remove(sheet.get("r:id")?)?;
+            if !is_rel(r, "worksheet") || r.contains_key("TargetMode") {
+                return None;
+            }
+            let refname = r.get("Target")?;
+            let name = if refname.starts_with('/') {
+                refname[1..].to_owned()
+            } else {
+                format!("xl/{refname}")
+            };
+            if !name.starts_with("xl/worksheets/")
+                || !content_type(&name, "spreadsheetml.worksheet+xml")
+                || !visited.insert(name.clone())
+            {
+                return None;
+            }
+            xml(entries.get(&name)?, b"worksheet", b"sheetData")?;
         }
+        if ids.values().any(|v| is_rel(v, "worksheet")) {
+            return None;
+        }
+        return Some("XLSX");
     }
     None
 }

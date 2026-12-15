@@ -1,0 +1,16 @@
+[[Recover deleted files on Mac · Trash, backups and NTFS images|Mac 误删文件怎么办 · 废纸篓、备份和 NTFS 镜像]]
+[[Check Trash, Time Machine and cloud recovery first. Learn how to search a folder in a disk image and choose a separate physical output disk.|先查废纸篓、时间机器和云端恢复，再了解如何在镜像内按目录搜索并选另一块物理盘导出。]]
+[[Check a video|检测视频]]
+<article><div class="label">[[Mac recovery · Apple silicon preview|Mac 恢复 · Apple 芯片预览版]]</div>
+<h1>[[Where was the file before deletion?|误删的文件原来存在哪里？]]</h1>
+<p>[[Pause writes to that disk. Keep your only copy intact. Stop if the device makes unusual sounds, disconnects or produces repeated read errors.|暂停向源盘写入，保留唯一副本。设备异响、掉线或连续读错时停止操作。]]</p>
+<h2>[[Desktop, Documents or Downloads|桌面、文稿或下载目录]]</h2>
+<p>[[Look in Trash and check other devices for copies. If you have a backup, browse the original folder in |先检查废纸篓和其他设备上的副本。如有备份，可从原目录查看]]<a href="https://support.apple.com/guide/mac-help/restore-files-mh11422/mac" rel="noreferrer">Time Machine</a>[[. Check the version and destination before restoring.| 中的历史版本，恢复前核对版本和目标位置。]]</p>
+<p>[[If the folder was synced, check |文件夹曾开启同步时，查看]]<a href="https://support.apple.com/guide/icloud/recover-deleted-files-mmae56ea1ca5/icloud" rel="noreferrer">[[iCloud recovery|iCloud 文件恢复]]</a>[[ or the provider’s deleted items page. Keep synchronisation changes to a minimum.|或对应服务的最近删除页面，尽量减少同步变更。]]</p>
+<h2>[[External drive or SD card|外接硬盘或存储卡]]</h2>
+<p>[[The current Mac preview opens sector images. It does not read physical disks directly, scan live Finder folders or recover APFS deletions. Do not disable system protections or erase a drive to make it readable.|目前 Mac 预览版可打开扇区镜像。暂不支持直扫物理盘、直接扫描 Finder 目录或 APFS 误删恢复。请勿为此关闭系统保护或抹盘。]]</p>
+<h2>[[I have an NTFS image|我有一份 NTFS 镜像]]</h2>
+<ol><li>[[Open Scan a folder and select the complete IMG, RAW or DD image. Search by the original directory name.|进入 Scan a folder，选择完整的 IMG、RAW 或 DD 镜像，搜索原目录名。]]</li>
+<li>[[Leave Include subfolders selected for recursive results. If the folder is missing, try Deleted files to see records without a verified parent.|默认包含子目录。找不到原目录时，进入 Deleted files 检查失去父目录信息的记录。]]</li>
+<li>[[Save to a separate physical device. Two APFS volumes on one disk do not qualify. An unverified disk mapping stops the export. Check the per-file SHA-256 report after saving.|将结果存到另一块物理盘。同盘两个 APFS 卷不符合要求，设备归属无法确认时程序会拒绝导出。保存后查看逐文件 SHA-256 清单。]]</li></ol>
+<p>[[An image export checks the disk holding the image. Keep the original device disconnected so it cannot become a destination.|镜像导出核对的是存放镜像的物理盘。建议断开原始介质，防止误选为导出目标。]]</p></article>

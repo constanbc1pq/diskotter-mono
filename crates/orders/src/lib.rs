@@ -121,6 +121,42 @@ impl Ledger {
         )?;
         self.provider
             .verify_strict(&lookup.message(None), &Signature::from_slice(proof)?)?;
+        self.record(event, notice)
+    }
+    /// Only callable by the local merchant adapter after webhook authentication
+    /// and a fresh lookup over the provider's authenticated transport.
+    pub fn record_provider_state(
+        &mut self,
+        event: Uuid,
+        order: Uuid,
+        amount: u32,
+        currency: String,
+        state: State,
+    ) -> Result<Option<Receipt>> {
+        if event.is_nil() || order.is_nil() {
+            return Err("invalid identifier".into());
+        }
+        // Provider events can arrive out of order. Assign a monotone rank to
+        // the *retrieved* checkout state, never the browser's return status.
+        let revision = match state {
+            State::Pending => 1,
+            State::Failed => 2,
+            State::Cancelled => 3,
+            State::Paid => 4,
+            State::Refunded => 5,
+        };
+        self.record(
+            event,
+            &Status {
+                order,
+                amount,
+                currency,
+                state,
+                revision,
+            },
+        )
+    }
+    fn record(&mut self, event: Uuid, notice: &Status) -> Result<Option<Receipt>> {
         let tx = self.db.transaction()?;
         let key = notice.order.to_string();
         let (task, amount, currency, revision, state): (String, u32, String, u32, String) = tx
@@ -136,6 +172,19 @@ impl Ledger {
             "INSERT OR IGNORE INTO events VALUES(?1,?2,?3)",
             params![event.to_string(), key, notice.revision],
         )?;
+        if inserted == 0 {
+            let (old, seq): (String, u32) = tx.query_row(
+                "SELECT order_id,revision FROM events WHERE id=?1",
+                [event.to_string()],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?;
+            if old != key || seq != notice.revision {
+                return Err("event conflict".into());
+            }
+        }
+        if notice.revision == revision && format!("{:?}", notice.state) != state {
+            return Err("revision conflict".into());
+        }
         if inserted == 1 && notice.revision > revision && state != "Refunded" {
             if state == "Paid" && !matches!(notice.state, State::Refunded | State::Paid) {
                 return Err("manual review".into());
@@ -161,6 +210,25 @@ impl Ledger {
         }
         tx.commit()?;
         self.recover(notice.order)
+    }
+    pub fn summary(&self, order: Uuid, task: Uuid) -> Result<serde_json::Value> {
+        let key = order.to_string();
+        let (amount, currency, status, delivered): (u32, String, String, bool) =
+            self.db.query_row(
+                "SELECT amount,currency,status,delivered FROM orders WHERE id=?1 AND task=?2",
+                params![key, task.to_string()],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )?;
+        let receipt = self.recover(order)?;
+        if receipt
+            .as_ref()
+            .is_some_and(|v| !v.valid(&self.issuer.verifying_key(), task, order))
+        {
+            return Err("untrusted grant".into());
+        }
+        Ok(
+            serde_json::json!({"order":order,"amount":amount,"currency":currency,"state":status,"delivered":delivered,"receipt":receipt}),
+        )
     }
     pub fn delivered_with_consent(&self, order: Uuid, consent: bool) -> Result<bool> {
         if !consent {

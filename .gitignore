@@ -15,3 +15,10 @@ apps/desktop/gen/
 .DS_Store
 /qa/generated/
 
+
+/config/*.local.json
+/var/
+*.sqlite*
+*.pem
+*.pfx
+*.key

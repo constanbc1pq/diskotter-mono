@@ -20,7 +20,18 @@ pub(crate) fn disk(path: &Path) -> Result<u32> {
     diskotter_winread::check_destination(path).map_err(|_| "unknown_disk")
 }
 #[cfg(target_os = "macos")]
-pub(crate) use crate::mac::disk;
+pub(crate) fn disk(path: &Path) -> Result<u32> {
+    #[cfg(test)]
+    if let Some((a, b)) = lab::TARGETS.with(|v| v.borrow().clone()) {
+        if path.starts_with(a) {
+            return Ok(10001);
+        }
+        if path.starts_with(b) {
+            return Ok(10002);
+        }
+    }
+    crate::mac::disk(path)
+}
 #[cfg(not(any(windows, target_os = "macos")))]
 pub(crate) fn disk(_: &Path) -> Result<u32> {
     Err("windows_only")
@@ -239,6 +250,7 @@ pub fn save(job: &Job, layout: usize, mut items: Vec<usize>, dir: &Path) -> Resu
         return Err("no_space");
     }
     for (i, folder) in pending {
+        job.confirm_source()?;
         job.check()?;
         let entry = &entries[i];
         if disk(&folder)? != destination {
@@ -255,6 +267,8 @@ pub fn save(job: &Job, layout: usize, mut items: Vec<usize>, dir: &Path) -> Resu
         if disk(&folder)? != destination {
             return Err("unknown_disk");
         }
+        #[cfg(all(test, target_os = "macos"))]
+        lab::interrupt()?;
         part.persist_noclobber(folder.join(safe_leaf(i, &entry.name)))
             .map_err(|_| "cannot_commit")?;
     }
@@ -446,4 +460,87 @@ pub fn image(job: &Job, dir: &Path) -> Result<String> {
         ));
     }
     Ok(format!("{name}.img · SHA-256 {digest:x}"))
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod lab {
+    use super::*;
+    use crate::jobs::{Jobs, Mode};
+    use std::cell::{Cell, RefCell};
+    use std::path::PathBuf;
+    thread_local! {
+        pub static TARGETS: RefCell<Option<(PathBuf,PathBuf)>>=const{RefCell::new(None)};
+        static BEFORE_COMMIT: Cell<Option<&'static str>>=const{Cell::new(None)};
+    }
+    pub fn interrupt() -> Result<()> {
+        match BEFORE_COMMIT.take() {
+            Some(err) => Err(err),
+            None => Ok(()),
+        }
+    }
+
+    #[test]
+    #[ignore = "requires the generated demo image, maps only two scratch directories"]
+    fn retry_matrix() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let one = root.join("a");
+        let two = root.join("b");
+        for t in [&one, &two] {
+            std::fs::create_dir(t).unwrap()
+        }
+        let src = root.join("lab.img");
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../qa/generated/PRIVATE_MARKER_NTFS.img");
+        std::fs::copy(fixture, &src).unwrap();
+        let jobs = Jobs::default();
+        let scan = |mode| {
+            let token = jobs.open(mode, &src).unwrap();
+            let job = jobs.find(&token.id).unwrap();
+            job.run(None).unwrap();
+            job
+        };
+        let job = scan(Mode::Deleted);
+        // First test the actual system mapping. The rest are artificial
+        // namespaces only, to inject failures without touching a second drive.
+        assert_eq!(save(&job, 0, vec![0], &one), Err("same_disk"));
+        TARGETS.set(Some((one.clone(), two.clone())));
+        let errors = [
+            "cancelled",
+            "no_space",
+            "write_failed",
+            "source_changed",
+            "unknown_disk",
+        ];
+        for i in 0..20 {
+            let mode = if i % 2 == 0 {
+                Mode::Deleted
+            } else {
+                Mode::Formatted
+            };
+            let start = scan(mode);
+            let dst = one.join(i.to_string());
+            std::fs::create_dir(&dst).unwrap();
+            let err = errors[i % 5];
+            BEFORE_COMMIT.set(Some(err));
+            assert_eq!(save(&start, 0, vec![0], &dst), Err(err));
+            let batch = dst.read_dir().unwrap().next().unwrap().unwrap().path();
+            assert!(!batch.join("DiskOtter-verified.json").exists());
+            assert_eq!(batch.read_dir().unwrap().count(), 1);
+            let next = scan(mode);
+            assert_eq!(reopen(&next, 0, &batch), Ok(vec![0]));
+            assert_eq!(save(&next, 0, vec![0], &dst), Ok(1));
+            assert!(batch.join("DiskOtter-verified.json").is_file());
+            assert_eq!(save(&next, 0, vec![0], &two), Ok(1));
+            if i % 4 == 0 {
+                let mut writer = std::fs::OpenOptions::new().append(true).open(&src).unwrap();
+                writer.write_all(&[0; 512]).unwrap();
+                writer.sync_all().unwrap();
+                drop(writer);
+                let changed = scan(mode);
+                assert_eq!(reopen(&changed, 0, &batch), Err("invalid_batch"));
+            }
+        }
+        TARGETS.set(None);
+    }
 }

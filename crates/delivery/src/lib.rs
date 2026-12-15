@@ -49,21 +49,38 @@ pub struct Session {
     pub task: Uuid,
     version: u8,
     input: [u8; 32],
+    nonce: Uuid,
     manifest: [u8; 32],
 }
 impl Session {
+    fn binding(nonce: Uuid, input: [u8; 32], manifest: [u8; 32]) -> Uuid {
+        let mut hash = Sha256::new();
+        hash.update(b"diskotter/batch-binding/v2\0");
+        hash.update(nonce.as_bytes());
+        hash.update(input);
+        hash.update(manifest);
+        let digest = hash.finalize();
+        let mut key = [0u8; 16];
+        key.copy_from_slice(&digest[..16]);
+        uuid::Builder::from_random_bytes(key).into_uuid()
+    }
     pub fn new(input: [u8; 32], verified_set: &[u8]) -> Self {
+        let nonce = Uuid::new_v4();
+        let manifest = Sha256::digest(verified_set).into();
         Self {
-            task: Uuid::new_v4(),
-            version: 1,
+            task: Self::binding(nonce, input, manifest),
+            version: 2,
             input,
-            manifest: Sha256::digest(verified_set).into(),
+            nonce,
+            manifest,
         }
     }
     pub fn matches(&self, input: [u8; 32], set: &[u8]) -> bool {
-        self.version == 1
+        self.version == 2
+            && !self.nonce.is_nil()
             && input == self.input
             && self.manifest == <[u8; 32]>::from(Sha256::digest(set))
+            && self.task == Self::binding(self.nonce, input, self.manifest)
     }
     pub fn retry(
         &self,
@@ -159,4 +176,41 @@ fn fail_closed() {
     assert!(v.eligible(true));
     v.proxy_or_excerpt = true;
     assert!(!v.eligible(true));
+}
+
+#[test]
+fn edited_local_commitment_does_not_rebind_a_signed_task() {
+    let mut original = Session::new([1; 32], b"file-list");
+    assert!(original.matches([1; 32], b"file-list"));
+    original.input = [3; 32];
+    assert!(!original.matches([3; 32], b"file-list"));
+    original.manifest = Sha256::digest(b"different").into();
+    assert!(!original.matches([3; 32], b"different"));
+}
+#[test]
+fn reject_thirty_incomplete_proofs() {
+    let full = Proof {
+        approved_configuration: true,
+        complete_bytes: true,
+        copy_verified: true,
+        attribution_verified: true,
+        video: true,
+        decode_complete: true,
+        audio_expected: true,
+        audio_complete: true,
+        joins_verified: true,
+        ..Default::default()
+    };
+    for mask in 1..=30 {
+        let mut candidate = full;
+        candidate.proxy_or_excerpt = mask & 1 != 0;
+        candidate.audio_complete = mask & 2 == 0;
+        candidate.joins_verified = mask & 4 == 0;
+        candidate.decode_complete = mask & 8 == 0;
+        candidate.conflict = mask & 16 != 0;
+        assert!(!candidate.eligible(true));
+        assert!(!candidate.eligible(false));
+    }
+    assert!(!full.eligible(false));
+    assert!(full.eligible(true));
 }

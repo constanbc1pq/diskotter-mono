@@ -1,0 +1,11 @@
+{
+  "website_origin": "",
+  "support_url": "",
+  "checkout_origin": "",
+  "receipt_verification_key_hex": "",
+  "update_verification_key_hex": "",
+  "windows_publisher_thumbprint": "",
+  "apple_team_id": "",
+  "purchase_enabled": false,
+  "approved_configurations": []
+}
