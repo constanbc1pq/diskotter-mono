@@ -1,6 +1,6 @@
 # DiskOtter
 
-DiskOtter is a local Rust recovery preview for Windows x64. Keep an untouched source. Use disposable test media or stable sector images. The Windows development executable is unsigned, requires WebView2 and has no live checkout. Hardware compatibility and recovery rates are unverified.
+DiskOtter is a local Rust recovery preview for Windows x64 and Apple silicon (images only). Keep an untouched source. Use disposable test media or stable sector images. The Windows development executable is unsigned, requires WebView2 and has no live checkout. Hardware compatibility and recovery rates are unverified.
 
 ## Windows workflows
 
@@ -16,6 +16,12 @@ The UI process never accepts a device path from JavaScript. Windows enumerates h
 
 Candidate previews include up to 16 source ranges in copy order when available, file signatures, local structure checks and up to 16 MiB of selected media. Save at most 1,000 candidates per batch to another physical drive. The client creates a sanitized hierarchy, reads back each temporary copy and commits without replacing an existing file. To resume after reopening, rescan the same source, click **Load previous selection** and choose the prior batch directory. Only matching selections can be loaded. Review the checkboxes and choose the original parent folder to verify and reuse completed copies. Local selection metadata contains indices and a fingerprint, never a target path or authorization token. Keep output away from the original medium as well as the image. DiskOtter cannot infer the original physical drive from a standalone image.
 
+## Mac image workflow
+
+Open a complete NTFS, FAT32 or exFAT image. For NTFS, use **Scan a folder** to select a directory inside the image. The Mac build does not open physical drives, parse APFS for recovery or scan live Finder directories. It resolves APFS physical stores only for export safety. Keep the original media disconnected. For an image, the application can identify the device holding the image but cannot infer where it was acquired.
+
+On both platforms the batch folder includes a selection file and a verified-copy report once all writes succeed. For an independent readback use [the local verifier](apps/research/verify_batch.py). See [operator setup](docs/operations.md) for optional sandbox and release settings. The desktop preview stays free with purchase disabled.
+
 ## Run locally
 
 Use stable Rust, Python 3 and a desktop with Tauri 2 platform dependencies. The desktop app has a separate lockfile. From the checkout root run
@@ -24,7 +30,7 @@ Use stable Rust, Python 3 and a desktop with Tauri 2 platform dependencies. The 
 cargo run --locked --manifest-path apps/desktop/Cargo.toml
 ```
 
-Choose a regular, sector-aligned IMG, DD or RAW image. A raw copy cannot distinguish zeroes inserted by an external imaging tool from original zeroes. Export is disabled outside Windows. CLI manifests contain private names and hashes, so keep them local.
+Choose a regular, sector-aligned IMG, DD or RAW image. A raw copy cannot distinguish zeroes inserted by an external imaging tool from original zeroes. Image exports on macOS resolve the local physical store and reject unknown, shared or virtual destinations. CLI manifests contain private names and hashes, so keep them local.
 
 ```sh
 cargo build --locked -p diskotter

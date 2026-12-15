@@ -11,7 +11,7 @@ async function main(){
    const page=await browser.newPage({javaScriptEnabled:false})
    await page.context().setOffline(true)
    const titles=new Set(),desc=new Set(),urls=new Set()
-   const queue=['en','zh'].map(lang=>path.join(root,lang,'tools/mp4-check/index.html'))
+   const queue=[path.join(root,'index.html')]
    for(const file of queue){
      if(urls.has(file))continue
      urls.add(file)
@@ -22,7 +22,7 @@ async function main(){
      assert.ok(name && text && !titles.has(name)&&!desc.has(text))
      titles.add(name)
      desc.add(text)
-     assert.equal(await page.locator('link[hreflang]').count(),2)
+     if(file!==queue[0])assert.equal(await page.locator('link[hreflang]').count(),2)
      assert.equal(await page.locator('meta[name=robots]').getAttribute('content'),'noindex')
      for(const w of [375,820,1440]){
        await page.setViewportSize({width:w,height:900})
@@ -36,7 +36,7 @@ async function main(){
      }
      console.log(path.relative(root,file),'OK')
    }
-   assert.equal(urls.size,14)
+   assert.equal(urls.size,15)
  }finally{await browser.close()}
 }
 main().catch(e=>{console.error(e);process.exitCode=1})

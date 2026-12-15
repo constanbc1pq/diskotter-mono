@@ -2,6 +2,7 @@
 [[A generated example shows why a missing block can leave two playable excerpts with a gap. Compare index checks with frame-level verification.|用合成样本说明碎片错位为什么会留下两段带缺口的视频，区分索引检查和实际画面验证。]]
 [[Check a video|检测视频]]
 <article><div class="label">[[Reproducible lab case · H.264|可复现实验 · H.264]]</div>
+<p>[[DiskOtter engineering notes · Generated AVC fixture · Desktop 1b66004|DiskOtter 工程记录 · 自制 AVC 合成样本 · 桌面版 1b66004]]</p>
 <h1>[[Why we left a gap in a recovered clip|为什么恢复后的视频中间会少一段？]]</h1>
 <p>[[A generated video contained 129 frames. Its index crossed two nonadjacent blocks. The first search found no usable excerpt. A second search checked possible continuations against the track tables and found one match.|一段合成视频共有 129 帧。片尾索引分散在两个不相邻的块中，第一次搜索没有找到可用片段。改进后，程序依据轨道表核对后续区块，只找到一个符合条件的索引组合。]]</p>
 <h2>[[One index, two possible data blocks|索引找到了，正文还有两个可能位置]]</h2>
