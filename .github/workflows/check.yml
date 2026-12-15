@@ -11,6 +11,7 @@ jobs:
           persist-credentials: false
       - run: rustup update stable --no-self-update
       - run: rustup target add wasm32-unknown-unknown
+      - run: python3 qa/ui_components.py
       - run: cargo test --workspace --locked
       - run: cargo build --locked --release -p diskotter-wasm --target wasm32-unknown-unknown
       - run: python3 qa/baseline/audit.py

@@ -1,0 +1,115 @@
+/* DiskOtter · shared daisyUI theme. No external icon fonts or remote assets. */
+:root {
+  --color-base-100:#fff; --color-base-200:#f2f7f5; --color-base-300:#dce9e4;
+  --color-base-content:#193f3d; --color-primary:#106a57; --color-primary-content:#fff;
+  --color-success:#127761; --color-error:#9f3329; --color-warning:#99671e;
+  --radius-field:9px; --radius-selector:5px; --radius-box:14px;
+  --size-field:.25rem; --size-selector:3px; --border:1px; --depth:0; --noise:0;
+  --ot-line:#b5cdc4; --ot-hover:#eff7f4; --ot-selected:#dff3eb;
+}
+[hidden] { display:none!important }
+:where(.btn,.input,.textarea,ot-select,ot-check,ot-summary,[tabindex],a):focus-visible,
+ot-select.select:focus-visible, ot-check.checkbox:focus-visible, input.input:focus-visible, textarea.textarea:focus-visible {
+  outline: 3px solid #419f88; outline-offset:3px
+}
+:where(.btn) { height:auto; white-space:normal; line-height:1.35; text-transform:none; letter-spacing:inherit }
+:where(.btn):disabled { cursor:not-allowed; opacity:.55 }
+:where(.btn,.input,.textarea,ot-select,ot-check) { box-sizing:border-box }
+:where(.input,.textarea,ot-select) { font:inherit; min-width:0; max-width:100% }
+input.input,textarea.textarea,ot-select.select,ot-select.ot-list {
+  color:#193f3d; background-color:#fff; border:1px solid var(--ot-line); border-radius:var(--radius-field);
+  box-shadow:0 1px 2px #173b3206; transition:border-color .13s, box-shadow .13s
+}
+input.input,ot-select.select { min-height:40px }
+input.input,textarea.textarea { appearance:none; -webkit-appearance:none; padding:9px 12px }
+input.input:focus,textarea.textarea:focus,ot-select.select:focus,ot-select.ot-list:focus {
+  border-color:var(--color-primary); box-shadow:0 0 0 3px #11775d16
+}
+ot-select.select { display:inline-flex; align-items:center; position:relative; vertical-align:middle;
+  cursor:pointer; background-image:none; width:auto; min-width:0; max-width:100%; gap:12px;
+  font:inherit; padding:8px 13px; line-height:1.45; height:auto; text-align:start; user-select:none }
+ot-select.select::before { content:attr(data-caption); flex:auto; overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
+ot-select.select::after, ot-summary::before {
+  content:""; width:7px; height:7px; flex:none; border-right:2px solid; border-bottom:2px solid;
+  color:#357361; transform:translateY(-2px) rotate(45deg); transition:transform .15s
+}
+ot-select.select[aria-expanded=true] { border-color:var(--color-primary); box-shadow:0 0 0 3px #11775d16 }
+ot-select.select[aria-expanded=true]::after { transform:translateY(2px) rotate(225deg) }
+ot-select:not([size])>ot-option { display:none }
+ot-select.select:hover, ot-select.ot-list:hover, input.input:hover, textarea.textarea:hover { border-color:#559b87 }
+ot-select[disabled],ot-check[disabled] { opacity:.55; cursor:not-allowed; pointer-events:none }
+ot-select.ot-list,.ot-menu {
+  position:relative; display:block; box-sizing:border-box; padding:5px; max-height:214px;
+  overflow-y:auto; overscroll-behavior:contain; line-height:1.45; text-align:start
+}
+.ot-menu {
+  position:fixed; z-index:2147483600; background:#fff; color:#153f37; font-size:14px;
+  border:1px solid #bdd6ce; border-radius:12px; box-shadow:0 4px 10px #103d3410,0 14px 36px #103d3426
+}
+.ot-menu>[role=option], .ot-list>ot-option {
+  display:flex; gap:9px; align-items:center; min-height:36px; padding:8px 10px; border-radius:7px;
+  font-weight:450; font-size:14px; cursor:pointer; overflow-wrap:anywhere; white-space:normal
+}
+.ot-menu>[role=option]::after,.ot-list>ot-option::after {
+  content:""; margin-inline-start:auto; width:6px; height:11px; flex:none; transform:translateY(-2px) rotate(45deg);
+  border:solid transparent; border-width:0 2px 2px 0
+}
+.ot-menu>.active, .ot-menu>[role=option]:hover, .ot-list>ot-option:hover { background:var(--ot-hover) }
+.ot-menu>.active { box-shadow:inset 0 0 0 1px #97c3b4 }
+.ot-menu>[aria-selected=true],.ot-list>ot-option[aria-selected=true] { background:var(--ot-selected); color:#115c4c; font-weight:600 }
+.ot-menu>[aria-selected=true]::after, .ot-list>ot-option[aria-selected=true]::after { border-color:var(--color-primary) }
+
+ot-check.checkbox { --input-color:var(--color-primary); flex:0 0 18px; box-sizing:border-box;
+  height:18px; width:18px; padding:2px; margin:0; vertical-align:-3px;
+  cursor:pointer; border:1.5px solid #91afa4; background:#fff; border-radius:5px; color:#fff }
+ot-check.checkbox:hover { border-color:var(--color-primary); box-shadow:0 0 0 3px #12776116 }
+ot-check.checkbox:is([aria-checked=true],[aria-checked=mixed]) { background:var(--color-primary); border-color:var(--color-primary) }
+ot-check.checkbox[aria-checked=true]::before { clip-path:polygon(5% 52%,17% 40%,40% 63%,82% 17%,95% 30%,40% 87%); rotate:0deg; translate:none }
+ot-check.checkbox[aria-checked=mixed]::before { clip-path:inset(41% 6% round 2px); rotate:0deg; translate:none }
+label:has(>ot-check) { display:inline-flex; gap:9px; align-items:center; line-height:1.45; cursor:pointer; min-height:32px; text-wrap:pretty }
+label:has(>ot-check[disabled]) { cursor:default }
+ot-panel { display:block }
+ot-panel:not([open])>:not(ot-summary) { display:none!important }
+ot-summary { display:flex; gap:10px; align-items:center; border-radius:7px; width:fit-content;
+  max-width:100%; padding:6px 4px; font-size:inherit; color:#176854; font-weight:600; line-height:1.45;
+  cursor:pointer; user-select:none; overflow-wrap:anywhere }
+ot-summary::before { transform:rotate(-45deg); margin:0 3px 0 2px }
+ot-panel[open]>ot-summary::before { transform:translateY(-2px) rotate(45deg) }
+ot-summary:hover { color:#0b4839; background:var(--ot-hover) }
+ot-progress.progress { display:block; position:relative; width:100%; height:7px; border:0; border-radius:20px; overflow:hidden; background:#dfeee8 }
+ot-progress::before { content:""; display:block; height:100%; border-radius:inherit; width:var(--ot-complete); background:#127761; transition:width .16s }
+ot-progress:not([value])::before { width:36%; animation:ot-moving 1.2s ease-in-out infinite alternate }
+@keyframes ot-moving { to { transform:translateX(178%) } }
+.ot-search { position:relative; display:flex; min-width:0; align-items:center; max-width:100% }
+.ot-search:has(>input[hidden]) { display:none }
+.ot-search input.input { padding-right:36px; width:100%; border-radius:9px }
+.ot-search button.ot-clear.btn { position:absolute; display:grid; place-items:center; right:6px; margin:0;
+  width:26px; height:26px; min-height:0; padding:0; border-radius:6px; background:#eef5f2; color:#386859;
+  font:20px/1 system-ui; border:none; box-shadow:none }
+.ot-search :is(:placeholder-shown,:disabled,[hidden])+.ot-clear.btn { display:none }
+.ot-hint { position:fixed; z-index:2147483601; max-width:min(360px,90vw); padding:7px 11px; border-radius:7px;
+  color:white; background:#123f39; box-shadow:0 5px 16px #11392c20; font:13px/1.5 system-ui; pointer-events:none; overflow-wrap:anywhere }
+.ot-confirm { width:min(420px,90vw); border-radius:16px; border:1px solid #c8ddd6; padding:26px;
+  box-shadow:0 20px 80px #102f2755; color:var(--color-base-content); background:#fff }
+.ot-confirm::backdrop { background:#0a292554 }
+.ot-confirm h3 { font-size:19px; margin:0 }
+.ot-confirm .btn { padding:9px 16px; border-radius:8px; margin-right:8px }
+.ot-confirm .btn-primary { color:white; background:var(--color-primary) }
+.ot-confirm .btn-ghost { color:#17594a; background:#ecf6f2 }
+:where(html,body,div,ol,textarea,pre,ot-select) { scrollbar-width:thin; scrollbar-color:#91b4a9 transparent }
+::-webkit-scrollbar { width:9px; height:9px }
+::-webkit-scrollbar-track { background:transparent }
+::-webkit-scrollbar-thumb { background:#91b4a9; border-radius:9px; border:2px solid transparent; background-clip:padding-box }
+@media(prefers-reduced-motion:reduce) {
+  ot-progress::before,ot-select::after,ot-summary::before,ot-check.checkbox::before,.btn { transition:none!important; animation:none!important }
+}
+@media(forced-colors:active) {
+  ot-check.checkbox,ot-select.select,ot-summary,.ot-menu { border:1px solid ButtonText }
+  .ot-menu>.active,ot-option[aria-selected=true] { outline:2px solid Highlight }
+}
+
+ot-check.checkbox,ot-check.checkbox::before { transition:none }
+ot-select.select:focus:not(:focus-visible),input.input:focus:not(:focus-visible) { outline:none }
+ot-select.select:focus-visible,ot-check.checkbox:focus-visible { outline:2px solid #268b72; outline-offset:2px }
+input.input[type=number] { appearance:textfield; -moz-appearance:textfield }
+input.input[type=number]::-webkit-inner-spin-button,input.input[type=number]::-webkit-outer-spin-button { -webkit-appearance:none; margin:0 }

@@ -13,14 +13,14 @@ let mode='video',current=null,busy=false,localEnabled=false,liveFolder=false
 function controls(locked){
  busy=locked
  macControls(locked)
- for(const item of document.querySelectorAll("#local-panel button,#local-panel select,#local-panel input"))item.disabled=locked
+ for(const item of document.querySelectorAll("#local-panel button,#local-panel ot-select,#local-panel ot-check"))item.disabled=locked
  for(const node of document.querySelectorAll('#layout,#back,#next,#open-task,#open-image,[data-action],#validation button'))node.disabled=locked
  el('save').disabled=locked||!search?.export_enabled||!picked.size||picked.size>1000
 
  el('disk').disabled=el('refresh-disks').disabled=locked
  el('scan-disk').disabled=locked||!el('disk').value
  el('resume').disabled=locked
- for(const node of document.querySelectorAll('#rows input,#rows button,#clear-picks,#all,#origin,#category,#filter,#directory-search'))node.disabled=locked
+ for(const node of document.querySelectorAll('#rows ot-check,#rows button,#clear-picks,#all,#origin,#category,#filter,#directory-search'))node.disabled=locked
  el('choose').disabled=locked
  el('rescope').disabled=locked
  for(const key of ['folder-query','scope-folder','recursive','dirs-back','dirs-next'])el(key).disabled=locked
@@ -91,7 +91,7 @@ el('refresh-disks').onclick=async()=>{
  el('disk').replaceChildren(localOption(tr('disk.choose'),''))
  try{
    const list=await invoke('physical_disks',{imaging:mode==='card'})
-   for(const row of list.filter(v=>!v.startup||mode==='deleted'))el('disk').add(new Option(row.label,row.id))
+   for(const row of list.filter(v=>!v.startup||mode==='deleted'))el('disk').add(OtterUI.option(row.label,row.id))
    localText(el('status'),tr(el('disk').options.length>1?'source.choose':'disk.empty'))
  }catch(e){localText(el('status'),errorMessage(e,'disk.failed'))}
  finally{controls(false)}
@@ -204,7 +204,7 @@ async function boot(){
        await scanScope()
        if(files().length!==4)return
        await preview(0)
-       if(!el('preview').textContent.includes('local preview')||el('trace').hidden||!el('trace').querySelector('details'))return
+       if(!el('preview').textContent.includes('local preview')||el('trace').hidden||!el('trace').querySelector('ot-panel'))return
        picked.add(0)
        const oldId=current.id
        await changeScope()
@@ -269,6 +269,7 @@ function clearMedia(){
  el('joins').replaceChildren()
  el('trace').hidden=true
  el('trace').replaceChildren()
+ el('media').querySelector('video')?.pause()
  if(objectURL)URL.revokeObjectURL(objectURL)
  objectURL=null
  el('visual').hidden=true
@@ -342,8 +343,8 @@ function changeLayout(){
    layout.limited?tr('results.limited'):'',tr('results.withheld',localNumber(layout.withheld))))
 
  if(layout.excluded?.length){
-   const details=document.createElement('details')
-   const summary=document.createElement('summary'),list=document.createElement('ol')
+   const details=document.createElement('ot-panel')
+   const summary=document.createElement('ot-summary'),list=document.createElement('ol')
    localText(summary,tr('results.conflict',localNumber(layout.excluded.length)))
    for(const span of layout.excluded){
      const row=document.createElement('li')
@@ -398,7 +399,7 @@ function paintFolders(){
  for(let i=start;i<end;i++){
    const key=matches[i],row=document.createElement('div')
    localText(row,dirLabel(key))
-   localAttr(row,'title',dirLabel(key))
+   localAttr(row,'data-tip',dirLabel(key))
    row.id='dir-'+i
    row.setAttribute('role','option')
    row.setAttribute('aria-selected',String(key===folderChoice))
@@ -503,9 +504,8 @@ function refresh(keep=false){
  visible=representatives.flatMap(i=>packages.get(i)?.indices||[i])
  for(const i of representatives){
    const file=files()[i]
-   const row=document.createElement('div'),check=document.createElement('input'),btn=document.createElement('button'),size=document.createElement('span')
+   const row=document.createElement('div'),check=document.createElement('ot-check'),btn=OtterUI.create('button','btn btn-ghost'),size=document.createElement('span')
    row.className='row'
-   check.type='checkbox'
    localAttr(check,'aria-label',tr('results.select',file.name))
    check.checked=picked.has(i)
    check.disabled=busy
@@ -539,6 +539,7 @@ function refresh(keep=false){
    rows.append(row)
  }
  el('rows').replaceChildren(rows)
+ el('no-files').hidden=representatives.length!==0
  totals()
 }
 // The sample chart shows decode order only. A discontinuity is never
@@ -584,6 +585,7 @@ function showEvidence(item,evidence,spans){
    for(const {f,i} of windows){
      const first=f.samples.first
      const btn=line('button',tr('preview.segment',first+1,first+f.samples.count))
+     btn.className='btn btn-ghost'
      btn.setAttribute('aria-pressed',String(i===item))
      btn.disabled=busy
    btn.onclick=()=>preview(i)
@@ -600,7 +602,7 @@ function showEvidence(item,evidence,spans){
  }
  if(spans?.[0]){
    const [count,list]=spans
-   const details=line('details',''),summary=document.createElement('summary'),ol=document.createElement('ol')
+   const details=line('ot-panel',''),summary=document.createElement('ot-summary'),ol=document.createElement('ol')
    localText(summary,separated(tr('preview.ranges',localNumber(count)),count>list.length?tr('preview.firstRanges',list.length):''))
    for(const [start,stop] of list){
      const li=document.createElement('li')
@@ -643,13 +645,12 @@ async function preview(item){
  media.oncontextmenu=e=>e.preventDefault()
  if(!photo){
    media.setAttribute('controlsList','nodownload noremoteplayback')
-   media.controls=true
    let position=0
    for(const [start,end] of reply.spans[1].slice(0,-1)){
      position+=Number(BigInt(end)-BigInt(start))
-     const btn=document.createElement('button'),at=position/Number(f.length)
+     const btn=OtterUI.create('button','btn btn-ghost'),at=position/Number(f.length)
      localText(btn,tr('preview.join',Math.round(at*100)))
-     localAttr(btn,'title',tr('preview.joinHint'))
+     localAttr(btn,'data-tip',tr('preview.joinHint'))
      btn.onclick=()=>{if(Number.isFinite(media.duration))media.currentTime=Math.max(0,at*media.duration-1)}
      el('joins').append(btn)
    }
@@ -659,7 +660,7 @@ async function preview(item){
  media.onerror=()=>{if(g===previewGeneration)localText(msg,tr('preview.decoder'))}
  objectURL=URL.createObjectURL(new Blob([payload],{type:photo?'image/jpeg':'video/mp4'}))
  media.src=objectURL
- el('media').replaceChildren(media)
+ el('media').replaceChildren(photo?media:OtterUI.player(media))
  el('seek').hidden=photo
  localText(msg,tr(photo?'preview.image':'preview.points'))
 }
@@ -687,6 +688,11 @@ el('open-task').onclick=async()=>{
  }catch{localText(el('status'),tr('task.invalid'))}
  finally{controls(false);if(search)totals()}
 }
+async function confirmFormat(id,writing){
+ if(!writing||!prefs.mac||!['apple','logical','research'].includes(mode))return {}
+ const accepted=await OtterUI.confirmAction(renderText(tr('save.ordinary')),renderText(tr('save.confirm')))
+ return accepted&&current?.id===id?{ordinaryConfirmed:true}:null
+}
 for(const btn of document.querySelectorAll('[data-action]'))btn.onclick=async()=>{
  if(!current||busy||!picked.size)return
  const id=current.id,action=btn.dataset.action,msg=el('resultMsg'),box=el('validation')
@@ -694,7 +700,9 @@ for(const btn of document.querySelectorAll('[data-action]'))btn.onclick=async()=
  el('checkout').hidden=true
  localText(msg,tr(action==='check'?'task.checking':'task.select'))
  try{
-   const result=await invoke('batch_action',{id,action,layout:layoutIndex(),items:[...picked]})
+   const confirmation=await confirmFormat(id,['check','retry'].includes(action))
+   if(!confirmation||current?.id!==id){localText(msg,tr('task.cancelled'));return}
+   const result=await invoke('batch_action',{...confirmation,id,action,layout:layoutIndex(),items:[...picked]})
    if(current?.id!==id)return
    if(!result){localText(msg,tr('task.cancelled'));return}
    if(result.state==='Checked'){
@@ -744,7 +752,9 @@ el('save').onclick=async()=>{
  el('layout').disabled=el('save').disabled=true
  localText(el('resultMsg'),tr('save.destination'))
  try{
-   const count=await invoke('save_candidates',{id,layout:layoutIndex(),items:[...picked]})
+   const confirmation=await confirmFormat(id,true)
+   if(!confirmation||current?.id!==id){localText(el('resultMsg'),tr('save.cancel'));return}
+   const count=await invoke('save_candidates',{...confirmation,id,layout:layoutIndex(),items:[...picked]})
    if(current?.id===id)localText(el('resultMsg'),count?tr('save.verified',count):tr('save.cancel'))
  }catch(e){
 
@@ -769,7 +779,7 @@ let dirPage=0,matchingDirs=[]
 function renderDirs(keep=''){
  const start=dirPage*dirSize
  const nodes=document.createDocumentFragment()
- for(const i of matchingDirs.slice(start,start+dirSize))nodes.append(new Option('/'+dirs[i],String(i)))
+ for(const i of matchingDirs.slice(start,start+dirSize))nodes.append(OtterUI.option('/'+dirs[i],String(i)))
  el('scope-folder').replaceChildren(nodes)
  el('scope-folder').value=keep
  el('more-folders').hidden=matchingDirs.length<=dirSize

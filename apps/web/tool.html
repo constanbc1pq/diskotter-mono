@@ -8,20 +8,20 @@
 <div class="panel"><div class="drop" id="area">
 <svg viewBox="0 0 84 84" aria-hidden="true"><path fill="#c9e6db" d="M5 34Q5 12 32 11L59 18Q80 21 78 46T45 76Q9 77 5 34"/><rect x="14" y="18" width="55" height="45" rx="7" fill="white" stroke="#146350" stroke-width="3"/><path stroke="#146350" stroke-dasharray="5 4" stroke-width="3" d="M20 25H65M20 56H48"/><path fill="#146350" d="M35 31V51L51 41Z"/><circle cx="62" cy="57" r="11" fill="#ffd078" stroke="#146350" stroke-width="3"/><path d="M70 65L78 73" stroke="#146350" stroke-linecap="round" stroke-width="5"/></svg>
 <h2>[[Drop a video copy here|将视频副本拖到这里]]</h2>
-<input type="file" id="file" hidden><button id="choose" class="primary">[[Choose a video|选择视频副本]]</button>
+<input type="file" id="file" hidden><button id="choose" class="btn btn-primary primary">[[Choose a video|选择视频副本]]</button>
 <p class="small">[[MP4 or MOV · Processed locally|MP4 或 MOV · 只读检查]]</p>
-<p id="status" aria-live="polite"></p><button id="cancel" hidden>[[Cancel|取消]]</button>
+<p id="status" aria-live="polite"></p><button id="cancel" hidden class="btn btn-ghost">[[Cancel|取消]]</button>
 <noscript>[[Enable JavaScript to run the local analysis.|请启用 JavaScript 运行本地分析。]]</noscript></div>
-<div class="actions"><button id="example">[[Try a sample|试用正常样例]]</button>·<button id="broken">[[Try a truncated file|试用截断样例]]</button></div></div></section>
+<div class="actions"><button id="example" class="btn btn-ghost">[[Try a sample|试用正常样例]]</button>·<button id="broken" class="btn btn-ghost">[[Try a truncated file|试用截断样例]]</button></div></div></section>
 <section id="result" aria-live="polite" hidden><h2 id="outcome" tabindex="-1"></h2><p id="reason"></p><dl id="tracks"></dl>
 <div class="small">[[Playback, origin and export have not been checked.|尚未验证播放、来源和导出。]]</div>
 <div id="playback" hidden>
-<div class="actions"><button id="preview">[[Preview on this device|本机试播]]</button><button id="remux" hidden>[[Save fast-start copy|另存前置索引副本]]</button></div>
+<div class="actions"><button id="preview" class="btn btn-ghost">[[Preview on this device|本机试播]]</button><button id="remux" hidden class="btn btn-ghost">[[Save fast-start copy|另存前置索引副本]]</button></div>
 <p class="small" id="limits">[[For MP4 copies up to 32 MiB with an intact index at the end. Moves the index to the front and verifies sample bytes. Missing frames cannot be recreated.|仅适用于 32 MiB 以内且片尾索引完整的 MP4。移动索引后逐个核对样本字节，无法补回丢失的画面。]]</p>
 <p id="media-state" role="status"></p>
-<div id="player" hidden><video id="video" controls playsinline muted preload="metadata"></video>
-<div class="actions"><button data-position="0.05">[[Start|开头]]</button><button data-position="0.5">[[Middle|中间]]</button><button data-position="0.95">[[End|结尾]]</button></div></div></div>
-<div class="actions"><button id="save">[[Save report|保存报告]]</button><button id="reset" hidden>[[Reset|重置]]</button></div></section>
+<div id="player" hidden><video id="video" data-player playsinline muted preload="metadata"></video>
+<div class="actions"><button data-position="0.05" class="btn btn-ghost">[[Start|开头]]</button><button data-position="0.5" class="btn btn-ghost">[[Middle|中间]]</button><button data-position="0.95" class="btn btn-ghost">[[End|结尾]]</button></div></div></div>
+<div class="actions"><button id="save" class="btn btn-ghost">[[Save report|保存报告]]</button><button id="reset" hidden class="btn btn-ghost">[[Reset|重置]]</button></div></section>
 <div class="related"><span>[[Need a desktop workflow?|需要在电脑上继续？]]</span><a href="../../guides/windows-recovery/index.html">Windows</a><a href="../../guides/mac-recovery/index.html">Mac</a><a href="../../guides/mp4-missing-frames/index.html">[[Missing frames example|缺帧案例]]</a></div>
 <section class="notes"><div><span class="n">01</span><h3>[[What gets checked|检查哪些内容]]</h3><p>[[Track type, frame size, duration and the location of each indexed sample in standard H.264 MP4 and MOV files.|检查常规 H.264 视频的轨道类型、画面尺寸、时长和每个索引数据包的位置。]]</p></div>
 <div><span class="n">02</span><h3>[[What stays unknown|哪些结论还不能下]]</h3><p>[[A readable index cannot confirm playback or prove that every frame is original. No video is repaired or overwritten.|索引可读并不能证明全片可播放或每一帧都来自原片。工具不会修复或覆盖文件。]]</p></div>

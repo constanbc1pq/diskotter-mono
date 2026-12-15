@@ -20,7 +20,11 @@ subprocess.run(['ffmpeg','-nostdin','-loglevel','error','-y','-f','lavfi','-i','
 worker=text('dist/classic/diskotter_wasm.js')+'\nconst WASM_BYTES="'+encode((dist/'engine/diskotter_wasm_bg.wasm').read_bytes())+'"\n'+text('worker.js')
 script='const copyEnabled='+json.dumps(copy_enabled)+';const workerSource='+json.dumps(worker)+'\nconst sample="'+encode(sample.read_bytes())+'"\n'+text('checker.js')
 assert '</script' not in script.lower()
-style=text('style.css')
+kit=root.parent/'desktop/ui/kit'
+def component(file):
+    return (kit/file).read_text()
+base_style=text('style.css')
+style=base_style
 tools='tools/mp4-check'
 guides='guides/recovered-mp4-wont-play'
 articles={guides:'guide.html','guides/recover-deleted-files-ntfs':'deleted.html','guides/ntfs-quick-format-recovery':'format.html','guides/windows-recovery':'windows.html','guides/mac-recovery':'mac.html','guides/mp4-missing-frames':'case.html'}
@@ -49,13 +53,23 @@ def page(lang,target):
         body=body.replace('<div id="contacts"></div>','<nav class="related">'+(' '.join(contacts) or localize('[[Public sign-up is closed.|公开招募尚未开放。]]'))+'</nav>')
     if target=='guides/mp4-missing-frames' and all((dist/n).is_file() for n in ('example.mp4','broken.mp4')):
         for name,label in [('example','[[Demo · Check a copy|演示 · 检查副本]]'),('broken','[[Demo · Missing index|演示 · 缺失索引]]')]:
-            body+=f'<h2>{localize(label)}</h2><video controls muted playsinline preload="none" src="../../../{name}.mp4"></video>'
+            body+=f'<h2>{localize(label)}</h2><video data-player muted playsinline preload="none" src="../../../{name}.mp4"></video>'
     body+='<nav class="related">'+''.join(f'<a href="../../{key}/index.html">{localize(label)}</a>' for key,label in links.items() if key!=target)+'</nav>'
     if origin:
         body=body.replace('/index.html"', '/"')
+    style=base_style
     js='' if guide else script
     if target=='guides/preview-support':
         js='const desktopVersion='+json.dumps(version)+';\n'+text('pilot.js')
+    media=target in (tools,'guides/mp4-missing-frames')
+    if media or target=='guides/preview-support':
+        style=component('daisy.css')+base_style+component('theme.css')
+        library=component('controls.js')
+        if media:
+            style+=component('media.css')
+            library+=component('media.js')
+        js=library+'\n;\n'+js
+        assert '</script' not in js.lower()
     csp=f"default-src 'none'; script-src 'sha256-{digest(js)}' 'wasm-unsafe-eval'; worker-src blob:; media-src blob:; style-src 'sha256-{digest(style)}'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'"
     if target=='guides/mp4-missing-frames':
         csp=csp.replace('media-src blob:',"media-src 'self'")

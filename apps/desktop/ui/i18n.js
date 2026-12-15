@@ -34,7 +34,7 @@ const uiLanguage=(()=>{
     attach(node,name,()=>node.setAttribute(name,resolve(value)))
   }
   function option(label,value){
-    const node=new Option('',value)
+    const node=OtterUI.option('',value)
     text(node,label)
     return node
   }
@@ -53,6 +53,8 @@ const uiLanguage=(()=>{
   function apply(value){
     language=value
     document.documentElement.lang=value
+    for(const node of document.querySelectorAll('.ot-clear'))node.setAttribute('aria-label',OtterUI.label('Clear search','清空搜索'))
+    for(const player of document.querySelectorAll('.ot-player'))player.refreshLabels()
     for(const button of document.querySelectorAll('[data-language]')){
       button.setAttribute('aria-pressed',String(button.dataset.language===value))
     }

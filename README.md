@@ -6,6 +6,10 @@ DiskOtter is a local Rust recovery preview for Windows x64 and Apple silicon. Ke
 
 Follow [the project development rules](AGENTS.md). Continue across tasks and milestones, perform focused engineering checks, and reserve physical-device acceptance for the user at final handoff.
 
+## Shared UI
+
+The desktop app and the self-contained web tools share the daisyUI theme and Web Components in [the UI kit](apps/desktop/ui/kit). No remote fonts, assets or scripts are required. The compiled component styles include their MIT license. To regenerate them after changing the component list, run `npm ci` and `npm run build` in apps/ui-library. Check page templates with `python3 qa/ui_components.py` and include apps/web/dist as a positional argument after a web build.
+
 ## Save a recovery task
 
 Use **Check & save task** on another physical drive. **Resume a task** helps reconstruct the scan after restarting. Reopen the same source and folder depth. Use **Load previous selection** to verify a matching batch. Existing exports are checked before they can be skipped. The Windows artifact includes a per-user setup option and a portable executable. See [local controls](docs/operations.md) and [field evaluation](docs/field.md).

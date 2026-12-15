@@ -1,0 +1,1 @@
+{"name":"diskotter-ui","private":true,"type":"module","scripts":{"build":"node build.mjs"},"dependencies":{"daisyui":"5.8.3","esbuild":"0.25.12"}}

@@ -17,6 +17,7 @@ with tempfile.TemporaryDirectory() as temp:
     (tmp/'config/public.json').write_text(json.dumps({'website_origin':origin}))
     (tmp/'apps/desktop').mkdir(parents=True)
     shutil.copyfile(source.parent/'desktop/tauri.conf.json',tmp/'apps/desktop/tauri.conf.json')
+    shutil.copytree(source.parent/'desktop/ui/kit',tmp/'apps/desktop/ui/kit')
     web=tmp/'apps/web'
     shutil.copytree(source,web,ignore=shutil.ignore_patterns('node_modules'))
     subprocess.run([sys.executable,web/'build.py'],check=True)

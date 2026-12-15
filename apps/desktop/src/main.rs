@@ -318,19 +318,25 @@ async fn set_language(window: tauri::WebviewWindow, language: String) -> Result<
     language::set(&window, &language)
 }
 
-#[cfg(target_os = "macos")]
-async fn confirm_output(job: &jobs::Job) -> bool {
-    if job.input_type() == "image" && !mac::consent(language::save(), language::isolate()).await {
+async fn confirm_output(job: &jobs::Job, ordinary_confirmed: Option<bool>) -> bool {
+    // Only the format advisory lives in the UI. Keep media isolation and
+    // privileged read confirmations in their native trust boundary.
+    if cfg!(target_os = "macos")
+        && matches!(job.mode, Mode::Apple | Mode::Research | Mode::Logical)
+        && ordinary_confirmed != Some(true)
+    {
         return false;
     }
-    if matches!(job.mode, Mode::Apple | Mode::Research | Mode::Logical) {
-        return mac::consent(language::save(), language::ordinary()).await;
+    #[cfg(target_os = "macos")]
+    if job.input_type() == "image" && !mac::consent(language::save(), language::isolate()).await {
+        return false;
     }
     true
 }
 #[tauri::command]
 async fn batch_action(
     id: String,
+    ordinary_confirmed: Option<bool>,
     layout: usize,
     items: Vec<usize>,
     action: String,
@@ -340,8 +346,9 @@ async fn batch_action(
     if items.is_empty() || items.len() > 1000 {
         return Err("invalid_selection");
     }
-    #[cfg(target_os = "macos")]
-    if matches!(action.as_str(), "check" | "retry") && !confirm_output(&job).await {
+    if matches!(action.as_str(), "check" | "retry")
+        && !confirm_output(&job, ordinary_confirmed).await
+    {
         return Ok(None);
     }
     let title = if action == "check" {
@@ -378,6 +385,7 @@ async fn batch_action(
 #[tauri::command]
 async fn save_candidates(
     id: String,
+    ordinary_confirmed: Option<bool>,
     layout: usize,
     items: Vec<usize>,
     jobs: State<'_, Jobs>,
@@ -392,8 +400,7 @@ async fn save_candidates(
     if items.is_empty() || items.len() > 1000 {
         return Err("invalid_selection");
     }
-    #[cfg(target_os = "macos")]
-    if !confirm_output(&job).await {
+    if !confirm_output(&job, ordinary_confirmed).await {
         return Ok(0);
     }
     let Some(dir) = rfd::AsyncFileDialog::new()

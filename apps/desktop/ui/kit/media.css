@@ -1,0 +1,11 @@
+.ot-player { background:#102e2a; border-radius:13px; overflow:hidden; color:#fff; margin:10px 0; max-width:100%; display:flex; flex-direction:column }
+.ot-player video { display:block; max-height:420px; width:100%; min-width:0; object-fit:contain; cursor:pointer; border-radius:0!important; background:#0d2321 }
+.ot-player .ot-transport { display:flex; flex-wrap:wrap; align-items:center; gap:6px; padding:7px 9px; font:12px/1.4 system-ui; font-variant-numeric:tabular-nums }
+.ot-player .ot-transport button.btn { min-height:32px; width:32px; height:32px; padding:6px; background:none; color:#fff; border:none; border-radius:7px; margin:0; box-shadow:none }
+.ot-player .ot-transport button:hover { background:#2d574e }
+.ot-player svg { width:19px; height:19px; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; fill:none }
+.ot-player .ot-transport .range { --range-bg:#52756d; --range-thumb:#def8f0; --range-fill:1; --range-thumb-size:13px; --range-progress:#74d9be; --range-size:4px; color:#74d9be; height:16px; min-width:55px; flex:1; margin:0 4px; background:none }
+.ot-player .ot-transport .ot-volume { max-width:65px }
+.ot-player.ot-large,.ot-player:fullscreen { position:fixed; inset:0; width:100%; margin:0; border-radius:0; z-index:2147483500 }
+.ot-player.ot-large video,.ot-player:fullscreen video { flex:1; min-height:0; max-height:none!important }
+@media(max-width:590px) { .ot-player .ot-transport .ot-volume { display:none } .ot-player .ot-transport input:first-of-type { order:-1; flex-basis:100% } .ot-transport span { flex:1 } }

@@ -1,6 +1,9 @@
 'use strict'
 // [English, 简体中文]. Numbered slots hold data or other messages, never markup.
 const desktopCopy=Object.freeze({
+  "save.ordinary": ["Save as ordinary files? Extended attributes and package behavior are not restored. HFS resource forks are saved as separate .rsrc files. Available dates are kept in the report.", "以普通文件另存吗？扩展属性和文件包行为不会还原。HFS 资源分叉将单独保存为 .rsrc 文件，能确认的时间会写入报告。"],
+  "save.confirm": ["Save copies", "另存副本"],
+  "results.noMatches": ["No files match this selection. Try another folder or clear the filters.", "未找到符合条件的文件。可更换目录或清除筛选条件。"],
   "window.title": ["DiskOtter · Read-only workspace", "DiskOtter · 只读工作区"],
   "header.access": ["Local workspace  /  Read only", "本地工作区　/　只读访问"],
   "nav.mac": ["MAC RECOVERY", "Mac 数据恢复"],

@@ -60,7 +60,6 @@ labels! {
     revoke:"End the task and unregister the service?","结束当前任务并撤销只读服务吗？";
     isolate:"Confirm the original device is disconnected or isolated. Save to a disk separate from the image.","请确认原始介质已断开或隔离，并选择与镜像所在磁盘不同的物理磁盘。";
     save:"DiskOtter · Save copies","DiskOtter · 另存副本";
-    ordinary:"Save as ordinary files? Extended attributes and package behavior are not restored. HFS resource forks are saved as separate .rsrc files. Available dates are kept in the report.","以普通文件另存吗？扩展属性和文件包行为不会还原。HFS 资源分叉将单独保存为 .rsrc 文件，能确认的时间会写入报告。";
 }
 
 // Keep AppKit's standard commands and keyboard shortcuts. The default Tauri

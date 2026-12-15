@@ -33,7 +33,7 @@ function macSkipped(rows){
  }))
 }
 function macControls(lock){
- for(const item of document.querySelectorAll('#mac-panel button,#mac-panel select,#mac-panel input,#size-filter'))item.disabled=lock
+ for(const item of document.querySelectorAll('#mac-panel button,#mac-panel ot-select,#mac-panel ot-check,#mac-panel input,#size-filter'))item.disabled=lock
  el('mac-open').disabled=lock||!el('mac-drive').value
  el('mac-search').disabled=lock||!macView()||!el('mac-dir').value
  el('mac-recursive').disabled=lock||el('mac-dir').value==='all'
@@ -109,7 +109,7 @@ function macFolders(){
  if(!macCatalog.pinned)dir.add(localOption(tr(q?'mac.match':'mac.pick'),''))
  if(!q&&!macCatalog.pinned)dir.add(localOption(tr('mac.all'),'all'))
  const list=v.folders.filter(f=>f.path.toLowerCase().includes(q))
- for(const f of list.slice(0,1000))dir.add(new Option(f.path,String(f.index)))
+ for(const f of list.slice(0,1000))dir.add(OtterUI.option(f.path,String(f.index)))
  if(list.length>1000)dir.add(localOption(tr('mac.truncated'),''))
  el('mac-query').hidden=macCatalog.pinned
  macScope()
@@ -215,7 +215,7 @@ async function macScan(t,scoped){
  const recursive=mode==='logical'?el('mac-deep').checked:folder!==null&&el('mac-recursive').checked
  const formatted=!!v&&el('mac-format').checked
  macLabel=v?separated(macTitle(v),formatted?tr('nav.formatted'):''):macModes[mode][0]
- const folderLabel=v?(folder===null?tr('mac.all'):dir.selectedOptions[0].text):''
+ const folderLabel=v?(folder===null?tr('mac.all'):dir.selectedOption.textContent):''
  macSummary=separated(macLabel,folderLabel,
    folder!==null||mode==='logical'?tr(recursive?'scope.recursive':'mac.direct'):'',
    v?macRisks(v):'')
@@ -288,7 +288,7 @@ async function macSmoke(){
    await uiLanguage.change(lang,false)
    const zh=lang==='zh-CN'
    if(document.documentElement.lang!==lang||current.id!==before||!picked.has(0)||
-      !el('rows').querySelector('input')?.checked||el('mac-view').value!==view||
+      !el('rows').querySelector('ot-check')?.checked||el('mac-view').value!==view||
       el('mac-dir').value!==folder||!el('mac-recursive').checked||
       !el('preview').textContent.includes(digest)||!el('rows').textContent.includes(path)||
       !el('report').textContent.includes(zh?'历史残留记录':'Residual records')||
