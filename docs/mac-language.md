@@ -13,7 +13,7 @@
 
 | English | 简体中文 | 使用情境 |
 | --- | --- | --- |
-| Disks & folders | 磁盘与文件夹 | 从外接盘、目录或镜像开始，按卷和版本选择范围 |
+| Disks & folders | 磁盘与文件夹 | 从本机、外接盘、目录或镜像开始，按卷和版本选择范围 |
 | Backup copies | 备份副本 | 从用户已获授权的可读文件夹另存现有文件 |
 | Deep search | 深度搜索 | 按内容寻找线索，原目录归属可能未知 |
 | Lost APFS volumes | 查找丢失的 APFS 卷 | 在离线镜像中检查遗留容器线索 |
@@ -28,6 +28,12 @@
 
 | English | 简体中文 | 文案要求 |
 | --- | --- | --- |
+| On this computer | 在这台电脑上查找 | 直接选择桌面、文稿、下载或个人文件夹 |
+| Macintosh HD · Data | 启动盘 · 数据卷 | 区分用户数据与整个物理磁盘 |
+| Trash | 废纸篓 | 只查本账户尚未清空的项目 |
+| Local snapshot | 本地快照 | 对比已有的只读快照 |
+| Compare an older folder | 与旧备份中的文件夹对比 | 需要手动选取同一目录的旧副本 |
+| APFS · Search earlier records | APFS · 深度查找历史残留记录 | 提示未加密和读取权限限制 |
 | Open disk image | 打开磁盘镜像 | 对磁盘镜像使用“打开” |
 | Choose folder in Finder | 在访达中选择文件夹 | 现有目录可从访达选择，消失的目录从历史树选择 |
 | Refresh disks / Read volumes | 刷新磁盘 / 读取卷 | 设备列表与读取授权分开 |
