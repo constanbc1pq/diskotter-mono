@@ -2,6 +2,10 @@
 
 DiskOtter is a local Rust recovery preview for Windows x64 and Apple silicon (images only). Keep an untouched source. Use disposable test media or stable sector images. The Windows development executable is unsigned, requires WebView2 and has no live checkout. Hardware compatibility and recovery rates are unverified.
 
+## Development workflow
+
+Follow [the project development rules](AGENTS.md). Continue across tasks and milestones, perform focused engineering checks, and reserve physical-device acceptance for the user at final handoff.
+
 ## Windows workflows
 
 * **Deleted files** → **Refresh disks**. Choose every eligible NTFS partition on one physical disk, a single partition or a complete sector image. Check the disk number and letter before granting read access.
