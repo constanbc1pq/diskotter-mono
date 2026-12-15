@@ -101,8 +101,20 @@ function inspect(file){
     pending=URL.createObjectURL(new Blob([workerSource],{type:'text/javascript'}))
     const w=active=new Worker(pending)
     timer=setTimeout(fail,30000)
-    w.onmessage=({data})=>{
+    let transferred=0
+    w.onmessage=async({data})=>{
       if(w!==active)return
+      if(data.range){
+        const {off,n}=data.range
+        if(!Number.isSafeInteger(off)||!Number.isInteger(n)||n<1||n>1048576||
+           off<0||off+n>file.size||transferred+n>67108864){fail();return}
+        transferred+=n
+        try{
+          const bytes=await file.slice(off,off+n).arrayBuffer()
+          if(w===active)w.postMessage(bytes,[bytes])
+        }catch{if(w===active)w.postMessage(null)}
+        return
+      }
       if(data.progress)el('status').textContent=t('Checking index · ','正在检查索引 · ')+size(data.progress)
       else if(data.report)show(data.report,file)
       else fail()
@@ -174,5 +186,7 @@ el('remux').onclick=()=>{
     el('media-state').textContent=t('Sample bytes checked. Your browser handles saving the copy.','样本字节核对通过，请在浏览器中确认副本已保存。')
   }
   worker.onerror=()=>{stop();fail()}
-  worker.postMessage({action:'remux',src})
+  src.arrayBuffer().then(buffer=>{
+    if(remuxJob?.stop===stop)worker.postMessage({action:'remux',src:buffer},[buffer])
+  }).catch(()=>{if(remuxJob?.stop===stop){stop();fail()}})
 }

@@ -1,0 +1,39 @@
+name: Web parity on Microsoft Edge
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup target add wasm32-unknown-unknown
+      - run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends ffmpeg
+      - run: cargo install --locked wasm-bindgen-cli --version 0.2.114
+      - run: sh apps/web/engine.sh && python3 apps/web/build.py
+      - run: cargo build --locked -p diskotter
+      - run: python3 qa/media_fixtures.py qa/generated/corpus
+      - run: python3 qa/check_media.py qa/generated/corpus target/debug/diskotter
+      - uses: actions/upload-artifact@v4
+        with:
+          name: generated-web-fixtures
+          retention-days: 1
+          path: |
+            qa/generated/corpus/*
+            apps/web/dist/en/tools/mp4-check/index.html
+  edge:
+    needs: generate
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: generated-web-fixtures
+      - run: npm install --no-save --ignore-scripts playwright-core@1.66.0
+      - run: node qa/browser_corpus.cjs qa/generated/corpus edge
