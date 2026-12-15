@@ -7,6 +7,7 @@
 #import <ServiceManagement/ServiceManagement.h>
 #import <sys/disk.h>
 #import <sys/stat.h>
+#import <sys/mount.h>
 #import <stdatomic.h>
 #import <fcntl.h>
 #import <unistd.h>
@@ -151,6 +152,12 @@ int main(void){
 @implementation OtterClient
 -(void)dealloc{[_connection invalidate];}
 @end
+// Only match the private mount itself, never its backing filesystem.
+int otter_snapshot_mount(const char *dir){
+ struct statfs info={0};
+ return dir && !statfs(dir,&info) && !strcmp(dir,info.f_mntonname) &&
+        !strcmp(info.f_fstypename,"apfs") && (info.f_flags & MNT_RDONLY)!=0;
+}
 int otter_prefers_chinese(void){
  @autoreleasepool{
     NSString *primary=NSLocale.preferredLanguages.firstObject.lowercaseString;

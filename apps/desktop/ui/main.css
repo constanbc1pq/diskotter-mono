@@ -19,7 +19,6 @@ section{min-width:0}#files{padding:20px}select,input[type=search]{min-width:0;bo
 #disk,#layout{width:100%;font-size:14px;margin:8px 0}
 #drives label{font-weight:600}#drives p,#pager{font-size:14px}
 #pager button{font-size:14px;padding:8px 12px}
-#choose-local{background:#106a57;color:white}
 [hidden]{display:none!important}
 
 #visual{margin:16px 0}#media img,#media video{display:block;max-width:100%;max-height:320px;margin:auto;background:#0d2321;border-radius:10px}

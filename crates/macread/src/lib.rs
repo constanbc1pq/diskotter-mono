@@ -9,6 +9,7 @@ use std::{
 };
 type Result<T> = std::result::Result<T, &'static str>;
 extern "C" {
+    fn otter_snapshot_mount(dir: *const c_char) -> i32;
     fn otter_prefers_chinese() -> i32;
     fn otter_arrivals() -> u64;
     fn otter_epoch() -> u64;
@@ -21,6 +22,14 @@ extern "C" {
 /// Only a language flag crosses the native boundary. This does not start the disk observer.
 pub fn prefers_chinese() -> bool {
     unsafe { otter_prefers_chinese() != 0 }
+}
+pub fn is_readonly_mount(dir: &std::path::Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(name) = CString::new(dir.as_os_str().as_bytes()) else {
+        return false;
+    };
+    // SAFETY: The terminating string lives through statfs.
+    unsafe { otter_snapshot_mount(name.as_ptr()) != 0 }
 }
 pub fn arrivals() -> u64 {
     unsafe { otter_arrivals() }

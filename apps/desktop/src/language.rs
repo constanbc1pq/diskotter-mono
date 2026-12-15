@@ -46,6 +46,8 @@ labels! {
 labels! {
     finder:"Choose a folder on this Mac or an external drive","选择本机或外接磁盘上的文件夹";
     logical:"Choose a readable local backup folder","选择本地可读的备份文件夹";
+    deep:"Check earlier APFS records on the startup data volume? Reads container metadata and only matching candidate contents using existing permissions. The running system may still write to the disk. No changes to security settings.","在启动数据卷上查找 APFS 历史记录吗？将使用已有权限读取容器元数据，仅读取匹配的候选文件内容。运行中的系统仍会写入磁盘。不会修改安全设置。";
+    mount:"Temporarily mount this existing snapshot read-only? macOS may ask for administrator authorization. No snapshot will be created or deleted.","临时以只读方式挂载这一已有快照吗？macOS 可能请求管理员授权。不会创建或删除快照。";
     logical_source:"Authorized local copy","已授权的本地副本";
     whole:"Entire physical disk","整个物理磁盘";
     eligible:"All eligible volumes on this disk","此磁盘上的全部合格卷";

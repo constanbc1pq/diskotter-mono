@@ -21,7 +21,7 @@ mod windows;
 #[cfg(target_os = "macos")]
 use apple as platform;
 #[cfg(target_os = "macos")]
-pub use apple::{is_startup, startup};
+pub use apple::{is_startup, relative, startup};
 #[cfg(windows)]
 use windows as platform;
 
@@ -73,6 +73,8 @@ struct Choice {
     disk: u32,
 }
 enum Kind {
+    #[cfg(target_os = "macos")]
+    Deep,
     Trash,
     Snapshot(String),
     Compare,
@@ -113,6 +115,10 @@ pub fn prepare(live: PathBuf, bin: bool) -> Result<Value> {
             }
             Err(_) => unavailable = true,
         }
+        #[cfg(target_os = "macos")]
+        if platform::is_startup(&live) {
+            add(Kind::Deep, "deep", "")
+        }
         add(Kind::Compare, "compare", "");
     }
     *OPTIONS.lock().map_err(|_| "busy")? = options;
@@ -145,10 +151,27 @@ pub async fn history_open(
             .iter()
             .position(|x| x.id == key)
             .ok_or("stale_handle")?;
-        let choice = choices.remove(i);
-        choices.clear();
-        choice
+        choices.remove(i)
     };
+    #[cfg(target_os = "macos")]
+    if matches!(choice.kind, Kind::Deep) {
+        let msg = format!("{}\n{}", choice.live.display(), crate::language::deep());
+        if !crate::mac::consent(crate::language::access(), &msg).await {
+            return Ok(None);
+        }
+    }
+    #[cfg(target_os = "macos")]
+    if let Kind::Snapshot(name) = &choice.kind {
+        let msg = format!(
+            "{}\n{}\n{}",
+            choice.live.display(),
+            name,
+            crate::language::mount()
+        );
+        if !crate::mac::consent(crate::language::access(), &msg).await {
+            return Ok(None);
+        }
+    }
     let path = if matches!(choice.kind, Kind::Compare) {
         let Some(p) = rfd::AsyncFileDialog::new()
             .set_title(crate::language::earlier_folder())
@@ -167,6 +190,13 @@ pub async fn history_open(
             || platform::disk(&choice.live)? != choice.disk
         {
             return Err("directory_changed");
+        }
+        #[cfg(target_os = "macos")]
+        if matches!(choice.kind, Kind::Deep) {
+            let b = crate::mac::open_startup(&choice.live, choice.disk)?;
+            return jobs
+                .open_mac(crate::jobs::Mode::Apple, Some(b), None)
+                .map(Some);
         }
         let source = History::open(choice, path, recursive)?;
         jobs.open_history(source).map(Some)
@@ -208,6 +238,8 @@ impl History {
     fn open(c: Choice, previous: Option<PathBuf>, recursive: bool) -> Result<Self> {
         let bin = matches!(c.kind, Kind::Trash);
         let (root, method, disk, version, mount) = match c.kind {
+            #[cfg(target_os = "macos")]
+            Kind::Deep => return Err("invalid_mode"),
             Kind::Trash => (c.live.clone(), "local_trash", c.disk, "trash".into(), None),
             Kind::Compare => {
                 let path = previous.ok_or("invalid_scope")?;
@@ -312,6 +344,7 @@ impl History {
                     continue;
                 }
             };
+            let first_child = todo.len();
             for e in entries {
                 check()?;
                 if budget == 0 || index.files.len() >= 20000 {
@@ -404,6 +437,17 @@ impl History {
                     origin,
                 });
             }
+            // Search user folders before large system and app trees on whole-volume searches.
+            todo[first_child..].sort_by_key(|(p, _)| {
+                match p.file_name().and_then(|n| n.to_str()) {
+                    Some("Users" | "Desktop" | "Documents" | "Downloads" | "Pictures") => 2,
+                    Some(
+                        "Library" | "System" | "Applications" | "private" | "Windows"
+                        | "Program Files",
+                    ) => 0,
+                    _ => 1,
+                }
+            });
         }
         // Prioritize disappeared files over modified ones for the hash budget.
         index.files.sort_by(|a, b| {

@@ -185,6 +185,10 @@ async function macOpen(kind){
      return
    }
    if(kind==='logical'||kind==='anonymous')return macScan(t,false)
+   return macBrowse(t)
+ })
+}
+async function macBrowse(t){
    localText(el('status'),tr('mac.indexing'))
    const catalog=await macRpc('views',{id:t.id})
    if(current!==t)return
@@ -202,7 +206,6 @@ async function macOpen(kind){
    localText(el('status'),tr('mac.version'))
    localText(el('report'),macSkipped(catalog.skipped))
    macChooseView()
- })
 }
 async function macScan(t,scoped){
  const v=scoped?macView():null
@@ -246,7 +249,6 @@ function initMac(){
  el('mac-drive').onchange=macScope
  el('mac-image').onchange=macResetDrives
  el('mac-open').onclick=()=>el('mac-drive').value==='startup'?openHistory('startup'):macOpen('drive')
- el('mac-finder').onclick=()=>macOpen('finder')
  el('mac-view').onchange=macChooseView
  el('mac-dir').onchange=macScope
  el('mac-query').oninput=macFolders

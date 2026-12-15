@@ -489,6 +489,15 @@ fn main() {
             load_batch,
             close_job
         ])
-        .run(tauri::generate_context!())
-        .expect("unable to start DiskOtter");
+        .build(tauri::generate_context!())
+        .expect("unable to start DiskOtter")
+        .run(|app, event| {
+            #[cfg(target_os = "macos")]
+            if matches!(event, tauri::RunEvent::Exit) {
+                use tauri::Manager;
+                let _ = app.state::<Jobs>().revoke_mac();
+            }
+            #[cfg(not(target_os = "macos"))]
+            let _ = (app, event);
+        });
 }

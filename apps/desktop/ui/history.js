@@ -10,6 +10,7 @@ function localPanel(key){
  const mac=prefs.mac&&key==='apple'
  el('local-panel').hidden=!mac&&!(localEnabled&&['folder','deleted'].includes(key))
  el('local-previous').hidden=mac
+ localText(el('local-folder'),tr(mac?'mac.finder':'local.folder'))
  el('local-home').hidden=el('local-startup').hidden=!mac
  localText(el('local-trash'),tr(mac?'local.trash':'local.bin'))
  el('history-deep').checked=true
@@ -31,11 +32,12 @@ function showHistory(info){
 }
 function updateHistoryHelp(){
  const entry=historyChoices.versions[el('history-version').selectedIndex]
- const empty=historyChoices.versions.length===1&&entry.kind==='compare'
+ const empty=entry.kind!=='trash'&&!historyChoices.versions.some(v=>v.kind==='snapshot')&& !historyChoices.attempted
  const why=historyChoices.unavailable?'local.cannotList':'local.noVersions'
  const tip=entry.kind==='snapshot'&&prefs.mac?'local.macSnapshot':'local.help.'+entry.kind
  localText(el('history-help'),joinText(' ',empty?tr(why):'',tr(tip)))
- localText(el('history-go'),tr(entry.kind==='compare'?'local.browse':'local.go'))
+ el('history-deep').parentElement.hidden=entry.kind==='deep'
+ localText(el('history-go'),tr(entry.kind==='compare'?'local.browse':entry.kind==='deep'?'local.deepGo':'local.go'))
 }
 async function openHistory(place){
  if(busy)return
@@ -70,6 +72,7 @@ el('history-go').onclick=async()=>{
  const recursive=el('history-deep').checked
  const display=separated(tr('local.'+entry.kind),entry.label,tr(recursive?'scope.recursive':'scope.direct'))
  const key=entry.id
+ const previous=historyChoices
  resetHistory()
  controls(true)
  el('progress').hidden=false
@@ -78,10 +81,23 @@ el('history-go').onclick=async()=>{
  let ticket
  try{
    ticket=await invoke('history_open',{key,recursive})
-   if(!ticket){select(mode);return}
+   if(!ticket){
+     const alternatives=previous.versions.filter(x=>x.id!==key)
+     if(alternatives.length)showHistory({...previous,attempted:true,versions:alternatives})
+     else select(mode)
+     return
+   }
    current=ticket
-   historyLabel=display
    controls(true)
+   if(entry.kind==='deep'){
+     el('mac-recursive').checked=recursive
+     macEpoch=await macRpc('epoch')
+     if(current!==ticket)return
+     macObserve()
+     await macBrowse(ticket)
+     return
+   }
+   historyLabel=display
    const out=await invoke('start',{id:ticket.id})
    if(current!==ticket)return
    el('history-end').hidden=false
@@ -89,7 +105,9 @@ el('history-go').onclick=async()=>{
  }catch(e){
    if(!ticket||current===ticket){
      discard()
-     localText(el('status'),errorMessage(e,'error.history_unavailable'))
+     const alternatives=previous.versions.filter(x=>x.id!==key)
+     if(alternatives.length)showHistory({...previous,attempted:true,versions:alternatives})
+     localText(el('status'),errorMessage(e,'error.history_unavailable','mac.error'))
    }
  }finally{
    el('progress').hidden=true

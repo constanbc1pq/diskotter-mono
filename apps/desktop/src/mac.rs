@@ -547,6 +547,7 @@ impl Authorization {
         hash.update(self.pick.volume.as_deref().unwrap_or_default());
         let binding = Binding {
             permit: self,
+            startup: None,
             regions,
             readers,
             stamp: format!("{:x}", hash.finalize()),
@@ -555,13 +556,19 @@ impl Authorization {
         Ok(binding)
     }
 }
+mod startup;
+pub use startup::open_startup;
 pub struct Binding {
+    startup: Option<startup::Store>,
     permit: Authorization,
     pub regions: Vec<Region>,
     readers: Vec<Reader>,
     pub stamp: String,
 }
 impl Binding {
+    pub fn startup(&self) -> bool {
+        self.startup.is_some()
+    }
     pub fn number(&self) -> u32 {
         self.permit.pick.number
     }
@@ -575,6 +582,9 @@ impl Binding {
         self.permit.pin.is_some()
     }
     pub fn close(&self) {
+        if let Some(s) = &self.startup {
+            s.close()
+        }
         for r in &self.readers {
             r.close()
         }
@@ -583,6 +593,9 @@ impl Binding {
         let p = &self.permit.pick;
         if p.time != epoch() {
             return Err("device_changed");
+        }
+        if let Some(s) = &self.startup {
+            s.confirm()?
         }
         for v in &p.parts {
             if Medium::describe(&v.medium.name)? != v.medium {
@@ -621,6 +634,9 @@ impl Source for Binding {
             .unwrap_or_default()
     }
     fn read(&self, off: u64, n: usize) -> diskotter_source::Result<Vec<u8>> {
+        if let Some(s) = &self.startup {
+            return s.read(off, n);
+        }
         for (r, region) in self.readers.iter().zip(&self.regions) {
             if let Some(at) = off.checked_sub(region.start) {
                 if at < region.bytes && n as u64 <= region.bytes - at {

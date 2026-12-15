@@ -27,7 +27,8 @@ pub fn directory(path: &Path) -> Result<Identity> {
     Ok(Identity(m.dev(), m.ino()))
 }
 pub fn file(path: &Path) -> Result<(File, Identity)> {
-    if path.extension().is_some_and(|ext| ext == "icloud")
+    if !ordinary(&fs::symlink_metadata(path).map_err(denied)?)
+        || path.extension().is_some_and(|ext| ext == "icloud")
         || path.canonicalize().map_err(denied)? != path
     {
         return Err("history_denied");
@@ -138,49 +139,103 @@ pub fn versions(live: &Path) -> Result<Vec<(String, String)>> {
 
 // A private, non-browsable mount of ONE existing snapshot. No create/delete
 // snapshot operations. Never recursively remove a mountpoint (even on error).
+
 pub struct Mount {
     dir: PathBuf,
 }
 impl Drop for Mount {
     fn drop(&mut self) {
-        let _ = Command::new("/usr/sbin/diskutil")
-            .arg("unmount")
-            .arg(&self.dir)
-            .output();
-        let _ = fs::remove_dir(&self.dir);
+        if diskotter_macread::is_readonly_mount(&self.dir) {
+            let _ = Command::new("/usr/sbin/diskutil")
+                .arg("unmount")
+                .arg(&self.dir)
+                .output();
+        }
+        // Never use remove_dir_all here, even if unmount fails.
+        if !diskotter_macread::is_readonly_mount(&self.dir) {
+            let _ = fs::remove_dir(&self.dir);
+            if let Some(parent) = self.dir.parent() {
+                let _ = fs::remove_dir(parent);
+            }
+        }
     }
+}
+fn mount_existing(token: &str) -> Result<Mount> {
+    use std::os::unix::fs::DirBuilderExt;
+    if !safe_name(token) {
+        return Err("history_missing");
+    }
+    let opts = "rdonly,nobrowse,nosuid,nodev,noexec";
+    let parent = PathBuf::from(format!("/private/tmp/DiskOtter-{}", uuid::Uuid::new_v4()));
+    let dir = parent.join("view");
+    fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&parent)
+        .map_err(denied)?;
+    let uid = fs::symlink_metadata(&parent).map_err(denied)?.uid();
+    if let Err(e) = fs::create_dir(&dir) {
+        let _ = fs::remove_dir(&parent);
+        return Err(denied(e));
+    }
+    let normal = Command::new("/sbin/mount_apfs")
+        .args(["-o", opts, "-s", token, DATA])
+        .arg(&dir)
+        .output()
+        .is_ok_and(|o| o.status.success());
+    if !normal {
+        fs::remove_dir(&dir).map_err(denied)?;
+        fs::remove_dir(&parent).map_err(denied)?;
+        // The native confirmation has already named this snapshot. Only mount
+        // an OS-listed, allowlisted identifier on the fixed Data volume. No
+        // user file paths or renderer text are interpolated. A new root-owned
+        // 0700 parent prevents redirection during the privileged mount.
+        let base = parent.to_str().ok_or("snapshot_mount")?;
+        let command=format!(
+            "umask 077; /bin/mkdir {base} || exit 1; /bin/mkdir {base}/view && /sbin/mount_apfs -o {opts} -s {token} {DATA} {base}/view && /usr/sbin/chown {uid} {base} && exit 0; /bin/rmdir {base}/view {base}; exit 1"
+        );
+        let output = Command::new("/usr/bin/osascript")
+            .arg("-e")
+            .arg(format!(
+                "do shell script \"{command}\" with administrator privileges"
+            ))
+            .output()
+            .map_err(|_| "snapshot_mount")?;
+        if !output.status.success() {
+            if String::from_utf8_lossy(&output.stderr).contains("-128") {
+                return Err("permission_cancelled");
+            }
+            return Err("snapshot_mount");
+        }
+    }
+    let mount = Mount { dir };
+    if !diskotter_macread::is_readonly_mount(&mount.dir) {
+        return Err("snapshot_mount");
+    }
+    Ok(mount)
 }
 pub fn version(live: &Path, token: &str) -> Result<(PathBuf, Option<Mount>)> {
     let rel = relative(live)?;
     if !safe_name(token) || !versions(live)?.iter().any(|(k, _)| k == token) {
         return Err("history_missing");
     }
-    let dir = tempfile::Builder::new()
-        .prefix("DiskOtter-")
-        .tempdir_in("/private/tmp")
-        .map_err(denied)?
-        .keep();
-
-    let args = [
-        "-o",
-        "rdonly,nobrowse,nosuid,nodev,noexec",
-        "-s",
-        token,
-        DATA,
-    ];
-    if !Command::new("/sbin/mount_apfs")
-        .args(args)
-        .arg(&dir)
-        .output()
-        .is_ok_and(|o| o.status.success())
-    {
-        let _ = fs::remove_dir(&dir);
-        return Err("snapshot_mount");
-    }
-    let m = Mount { dir };
-    let root = m.dir.join(rel);
+    let mount = mount_existing(token)?;
+    let root = mount.dir.join(rel);
     if directory(&root)?.1 != directory(live)?.1 {
         return Err("directory_changed");
     }
-    Ok((root, Some(m)))
+    Ok((root, Some(mount)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn snapshot_names_are_identifiers_not_paths_or_arguments() {
+        assert!(safe_name("com.apple.TimeMachine.2026-12-15-012345.local"));
+        for s in [
+            "", "/", "..", "-s", "a b", "x;y", "a\nb", "x$(date)", "a'", "a\\", "foo/bar",
+        ] {
+            assert!(!safe_name(s))
+        }
+    }
 }

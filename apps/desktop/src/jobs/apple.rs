@@ -177,6 +177,9 @@ impl Job {
         let pinned = b.is_some_and(External::pinned);
         let mut views = vec![];
         for (i, v) in c.views.iter().enumerate() {
+            if b.is_some_and(External::startup) && !matches!(v.kind, "snapshot" | "residual") {
+                continue;
+            }
             let allowed = b.and_then(|b| b.scope(&c, i));
             if pinned && allowed.is_none() {
                 continue;
@@ -190,6 +193,9 @@ impl Job {
                 .collect();
             views.push(json!({"index":i,"volume":v.volume,"name":v.name,"xid":v.xid,"format":v.format,
           "offset":v.offset,"kind":v.kind,"risks":v.risks,"folders":folders,"withheld":v.withheld,"shared":v.shared,"limited":v.limited}));
+        }
+        if b.is_some_and(External::startup) && views.is_empty() {
+            return Err("startup_no_records");
         }
         if pinned && views.is_empty() {
             return Err("directory_changed");
@@ -236,6 +242,9 @@ impl Job {
                 let i = view.ok_or("invalid_scope")?;
                 let v = c.views.get(i).ok_or("invalid_scope")?;
                 let b = self.mac.external.as_deref();
+                if b.is_some_and(External::startup) && !matches!(v.kind, "snapshot" | "residual") {
+                    return Err("invalid_scope");
+                }
                 if let Some(b) = b.filter(|b| b.pinned()) {
                     if folder.is_none() || b.scope(c, i) != folder {
                         return Err("invalid_scope");

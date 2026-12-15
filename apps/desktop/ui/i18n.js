@@ -1,4 +1,5 @@
 'use strict'
+const el=id=>document.getElementById(id)
 // Text bindings are attached to nodes, never to file contents or rendered strings.
 // Each update replaces only the text it owns. Open details, inputs and media stay live.
 const uiLanguage=(()=>{

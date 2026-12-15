@@ -1,6 +1,5 @@
 'use strict'
 const invoke=window.__TAURI__.core.invoke
-const el=id=>document.getElementById(id)
 const modes={
  fragments:[tr('fragments.title'),tr('fragments.help')],
  folder:[tr('nav.folder'),tr('folder.help')],
@@ -23,7 +22,6 @@ function controls(locked){
  el('resume').disabled=locked
  for(const node of document.querySelectorAll('#rows input,#rows button,#clear-picks,#all,#origin,#category,#filter,#directory-search'))node.disabled=locked
  el('choose').disabled=locked
- el('choose-local').disabled=locked
  el('rescope').disabled=locked
  for(const key of ['folder-query','scope-folder','recursive','dirs-back','dirs-next'])el(key).disabled=locked
  el('dirs-back').disabled=locked||dirPage===0
@@ -47,7 +45,6 @@ function select(key){
  localText(el('scan-disk'),tr(key==='card'?'disk.resume':'disk.scan'))
  localText(el('disk-label'),tr(key==='card'?'disk.usb':'disk.drive'))
  localText(el('disk-note'),tr(key==='card'?'disk.imaging':'disk.healthy'))
- el('choose-local').hidden=mode!=='folder'||!localEnabled
  document.querySelectorAll('[data-mode]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.mode===key)))
  localText(el('heading'),modes[key][0])
  localText(el('help'),modes[key][1])
@@ -170,7 +167,6 @@ async function run(local=false,diskId=null){
  }
 }
 el('choose').onclick=()=>macModes[mode]?macOpen(mode):run()
-el('choose-local').onclick=()=>run(true)
 el('cancel').onclick=()=>{
  if(!current)return
  const id=current.id
@@ -198,6 +194,7 @@ async function boot(){
  select(prefs.mac?'apple':localEnabled?'deleted':'video')
  controls(false)
  if(smoke){
+   if(!el('history-go').onclick||!el('history-end').onclick||!el('local-folder').onclick)return
    for(const key of Object.keys(modes).filter(k=>!macModes[k])){
      select(key)
      const result=await run()

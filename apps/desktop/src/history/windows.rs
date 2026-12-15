@@ -34,6 +34,9 @@ pub fn directory(path: &Path) -> Result<Identity> {
     Ok(Identity(dev, id))
 }
 pub fn file(path: &Path) -> Result<(File, Identity)> {
+    if !ordinary(&fs::symlink_metadata(path).map_err(denied)?) {
+        return Err("history_denied");
+    }
     let f = OpenOptions::new()
         .read(true)
         .share_mode(7)
