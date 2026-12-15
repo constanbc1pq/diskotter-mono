@@ -296,6 +296,14 @@ fn preferences() -> serde_json::Value {
     session::public()
 }
 
+#[cfg(target_os = "macos")]
+async fn confirm_output(job: &jobs::Job) -> bool {
+    if job.input_type()=="image" && !mac::consent("Confirm the original device is disconnected or isolated. Save to a disk separate from the image. / 请确认原始介质已断开或隔离，并选择与镜像不同的物理盘。").await{return false}
+    if matches!(job.mode, Mode::Apple | Mode::Research | Mode::Logical) {
+        return mac::consent("Save as ordinary files? Extended attributes and package behavior are not restored. HFS resource forks are separate .rsrc files. Available dates are kept in the report. / 以普通文件另存，扩展属性及文件包行为不保留。HFS 资源分叉单独保存，可核实时间写入报告。").await;
+    }
+    true
+}
 #[tauri::command]
 async fn batch_action(
     id: String,
@@ -307,6 +315,10 @@ async fn batch_action(
     let job = jobs.find(&id)?;
     if items.is_empty() || items.len() > 1000 {
         return Err("invalid_selection");
+    }
+    #[cfg(target_os = "macos")]
+    if matches!(action.as_str(), "check" | "retry") && !confirm_output(&job).await {
+        return Ok(None);
     }
     let title = if action == "check" {
         "Save the task and validation journal on another physical drive"
@@ -355,6 +367,10 @@ async fn save_candidates(
     }
     if items.is_empty() || items.len() > 1000 {
         return Err("invalid_selection");
+    }
+    #[cfg(target_os = "macos")]
+    if !confirm_output(&job).await {
+        return Ok(0);
     }
     let Some(dir) = rfd::AsyncFileDialog::new()
         .set_title("Select a folder on a separate physical drive")

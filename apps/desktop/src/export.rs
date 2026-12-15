@@ -70,7 +70,32 @@ fn tree_folder(root: &Path, path: Option<&str>, disk_id: u32) -> Result<std::pat
         }
         let key = format!("{:x}", Sha256::digest(name.as_bytes()));
         let safe = safe_leaf(0, name);
-        out.push(format!("d-{}-{}", &key[..10], &safe[6..]));
+        let package = cfg!(target_os = "macos")
+            && name.rsplit_once('.').is_some_and(|(_, ext)| {
+                matches!(
+                    ext.to_ascii_lowercase().as_str(),
+                    "app"
+                        | "bundle"
+                        | "framework"
+                        | "photoslibrary"
+                        | "photolibrary"
+                        | "pages"
+                        | "numbers"
+                        | "key"
+                        | "rtfd"
+                        | "pkg"
+                        | "xcodeproj"
+                        | "band"
+                        | "logicx"
+                        | "imovielibrary"
+                )
+            });
+        out.push(format!(
+            "d-{}-{}{}",
+            &key[..10],
+            &safe[6..],
+            if package { ".files" } else { "" }
+        ));
         match std::fs::create_dir(&out) {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
@@ -271,6 +296,10 @@ pub fn save(job: &Job, layout: usize, mut items: Vec<usize>, dir: &Path) -> Resu
                 .as_ref()
                 .map(|path| format!("{:x}", Sha256::digest(path.as_bytes()))));
         }
+        #[cfg(target_os = "macos")]
+        if let Some(metadata) = job.mac_record(f.record_id) {
+            item_report["source_metadata"] = metadata;
+        }
         verified.push(item_report);
         if file.try_exists().map_err(|_| "invalid_folder")? {
             if disk(&file)? != destination || !file.is_file() {
@@ -324,6 +353,12 @@ pub fn save(job: &Job, layout: usize, mut items: Vec<usize>, dir: &Path) -> Resu
         entry
             .stream(job, |b| job.check().is_ok() && part.write_all(b).is_ok())
             .map_err(|_| "stream_failed")?;
+        #[cfg(target_os = "macos")]
+        if let Some(modified) = job.mac_modified(entry.record_id) {
+            // Some destinations cannot represent the original date. The
+            // sidecar retains the exact value regardless of filesystem precision.
+            let _ = part.as_file().set_modified(modified);
+        }
         part.as_file_mut().sync_all().map_err(|_| "write_failed")?;
         part.rewind().map_err(|_| "verify_failed")?;
         verify_bytes(job, &mut part, &entry.sha256)?;

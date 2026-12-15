@@ -9,6 +9,8 @@ pub(super) struct State {
     pub(super) logical: Option<Arc<Logical>>,
     catalog: OnceLock<Arc<parser::Catalog>>,
     selected: OnceLock<usize>,
+    dates: OnceLock<std::collections::HashMap<u64, (u64, u64)>>,
+    metadata: OnceLock<u64>,
     pub(super) key: OnceLock<String>,
     class: OnceLock<&'static str>,
 }
@@ -80,6 +82,7 @@ impl Jobs {
         let mac = State {
             external: old.mac.external.clone(),
             catalog: OnceLock::from(catalog),
+            metadata: OnceLock::from(old.mac.metadata.get().copied().unwrap_or(0)),
             ..Default::default()
         };
         let id = uuid::Uuid::new_v4().to_string();
@@ -130,6 +133,27 @@ impl Job {
         }
         Ok(())
     }
+    pub fn mac_record(&self, id: u64) -> Option<Value> {
+        let v = self
+            .mac
+            .catalog
+            .get()?
+            .views
+            .get(*self.mac.selected.get()?)?;
+        let &(created, modified) = self.mac.dates.get()?.get(&id)?;
+        Some(
+            json!({"format":v.format,"view":v.kind,"xid":v.xid,"record":id.to_string(),
+           "created_unix_ns":(created!=0).then(||created.to_string()),"modified_unix_ns":(modified!=0).then(||modified.to_string()),
+           "extended_attributes":"not_restored","resource_forks":"separate_if_available"}),
+        )
+    }
+    pub fn mac_modified(&self, id: u64) -> Option<std::time::SystemTime> {
+        let &(_, t) = self.mac.dates.get()?.get(&id)?;
+        if t == 0 {
+            return None;
+        }
+        std::time::UNIX_EPOCH.checked_add(std::time::Duration::from_nanos(t))
+    }
     pub fn mac_class(&self) -> Option<&'static str> {
         self.mac.class.get().copied()
     }
@@ -147,6 +171,7 @@ impl Job {
         )
         .map_err(|_| "mac_unsupported")?;
         self.confirm_source()?;
+        let _ = self.mac.metadata.set(self.progress.load(Ordering::Relaxed));
         let pinned = b.is_some_and(External::pinned);
         let mut views = vec![];
         for (i, v) in c.views.iter().enumerate() {
@@ -229,6 +254,7 @@ impl Job {
                         .set((dir.id, dir.path.clone(), recursive))
                         .map_err(|_| "invalid_scope")?;
                 }
+                self.mac.dates.set(v.dates()).map_err(|_| "invalid_scope")?;
                 self.mac.selected.set(i).map_err(|_| "invalid_scope")?;
                 skipped = c.skipped.len();
                 let class = if self.mode == Mode::Research {
@@ -259,7 +285,16 @@ impl Job {
         self.confirm_source()?;
         self.mac.key.set(key).map_err(|_| "invalid_scope")?;
         self.mac.class.set(class).map_err(|_| "invalid_scope")?;
-        let result = json!({"kind":"search","layouts":found,"skipped_partitions":skipped,"export_enabled":true});
+        let mut result = json!({"kind":"search","layouts":found,"skipped_partitions":skipped,"export_enabled":true,"metadata_read":self.mac.metadata.get()});
+        if self.mac.dates.get().is_some_and(|v| !v.is_empty()) {
+            for (j, layout) in found.iter().enumerate() {
+                for (i, file) in layout.candidates.iter().enumerate() {
+                    if let Some(info) = self.mac_record(file.record_id) {
+                        result["layouts"][j]["candidates"][i]["apple"] = info
+                    }
+                }
+            }
+        }
         *self.results.lock().map_err(|_| "busy")? = Some(Arc::new(found));
         Ok(result)
     }

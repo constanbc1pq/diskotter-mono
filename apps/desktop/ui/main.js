@@ -27,6 +27,7 @@ function controls(locked){
  el('dirs-back').disabled=locked||dirPage===0
  el('dirs-next').disabled=locked||(dirPage+1)*dirSize>=matchingDirs.length
  el('scan-scope').disabled=locked||el('scope-folder').value===''
+ el('expand-packages').disabled=locked
  el('cancel').hidden=!current||!locked
  document.querySelectorAll('[data-mode]').forEach(b=>b.disabled=locked)
 }
@@ -328,8 +329,10 @@ function changeLayout(){
  el('preview').hidden=true
  el('resultMsg').textContent=search.export_enabled?'Choose up to 1,000 items. Save to another disk. Retry with the same selection and destination to verify and skip completed files.':'This build supports preview. Separate-disk export requires Windows or macOS.'
  const layout=search.layouts[layoutIndex()]
+ el('package-toggle').hidden=!macModes[mode]||!layout.candidates.some(f=>macPackage(f))
+ el('expand-packages').checked=false
  el('status').textContent=layout.candidates.length+' candidates'
- const where=mode==='folder'?scopeDescription()+'\n':macModes[mode]?macSummary+'\n':''
+ const where=mode==='folder'?scopeDescription()+'\n':macModes[mode]?macSummary+'\n'+(search.metadata_read?'Index read · '+Number(search.metadata_read).toLocaleString()+' bytes\n':''):''
  el('report').textContent=where+(search.skipped_partitions?search.skipped_partitions+' partitions unread. ':'')+(layout.limited?'Partial results · scan limit reached. ':'')+layout.withheld+' records withheld due to conflicts, gaps or unsupported mappings.'
  if(layout.excluded?.length){
    const details=document.createElement('details')
@@ -448,6 +451,10 @@ function category(file){
  if(/\.(docx?|xlsx?|pptx?|pdf|txt|rtf|csv)$/i.test(name))return 'document'
  return 'other'
 }
+function macPackage(file){
+ return file.path?.match(/^(.+?\.(?:app|bundle|framework|photoslibrary|photolibrary|pages|numbers|key|rtfd|pkg|xcodeproj|band|logicx|imovielibrary))\//i)?.[1]
+}
+el('expand-packages').onchange=()=>{picked.clear();clearMedia();previewGeneration++;el('preview').hidden=true;refresh()}
 function refresh(keep=false){
  if(keep!==true)page=0
  if(!search)return
@@ -463,6 +470,19 @@ function refresh(keep=false){
    if(!(file.path||file.name).toLowerCase().includes(q))return
    visible.push(i)
  })
+ const packages=new Map()
+ if(!el('package-toggle').hidden&&!el('expand-packages').checked){
+    const groups=new Map()
+    visible=visible.filter(i=>{
+      const name=macPackage(files()[i])
+      if(!name)return true
+      if(groups.has(name)){groups.get(name).indices.push(i);return false}
+      const bundle={name,indices:[i]}
+      groups.set(name,bundle)
+      packages.set(i,bundle)
+      return true
+    })
+ }
  const total=visible.length
  page=Math.max(0,Math.min(page,Math.ceil(total/perPage)-1))
  el('pager').hidden=total<=perPage
@@ -470,7 +490,9 @@ function refresh(keep=false){
  el('back').disabled=page===0
  el('next').disabled=(page+1)*perPage>=total
  visible=visible.slice(page*perPage,(page+1)*perPage)
- for(const i of visible){
+ const representatives=visible
+ visible=representatives.flatMap(i=>packages.get(i)?.indices||[i])
+ for(const i of representatives){
    const file=files()[i]
    const row=document.createElement('div'),check=document.createElement('input'),btn=document.createElement('button'),size=document.createElement('span')
    row.className='row'
@@ -487,6 +509,17 @@ function refresh(keep=false){
    btn.disabled=busy
    btn.onclick=()=>preview(i)
    size.textContent=Number(file.length).toLocaleString()+' B'
+   if(packages.has(i)){
+     const {name,indices}=packages.get(i)
+     btn.textContent='[Package] '+name+' · '+indices.length+' matching files · Expand'
+     btn.onclick=()=>{el('expand-packages').checked=true;el('expand-packages').onchange();el('filter').value=name+'/';refresh()}
+     check.checked=indices.every(n=>picked.has(n))
+     check.indeterminate=!check.checked&&indices.some(n=>picked.has(n))
+     check.setAttribute('aria-label','Select matching files in '+name)
+     check.onchange=()=>{for(const n of indices)if(check.checked)picked.add(n);else picked.delete(n);totals()}
+     size.textContent=indices.reduce((sum,n)=>sum+Number(files()[n].length),0).toLocaleString()+' B'
+   }
+   if(file.apple&&!packages.has(i))btn.textContent='['+file.origin.replaceAll('_',' ')+'] '+btn.textContent
    row.append(check,btn,size)
    rows.append(row)
  }
@@ -506,6 +539,13 @@ function showEvidence(item,evidence,spans){
    return element
  }
  line('b',file.path||file.name)
+ if(file.apple){
+   const a=file.apple
+   const when=t=>t&&Number.isFinite(new Date(Number(t)/1e6).getTime())?new Date(Number(t)/1e6).toLocaleString():'Unknown'
+   line('p',a.format+' · '+a.view+' · XID / revision '+a.xid+' · Record '+a.record)
+   line('p','Created '+when(a.created_unix_ns)+' · Modified '+when(a.modified_unix_ns))
+   line('p','Original dates go in the local report. Extended attributes are omitted. HFS resource forks are saved separately.')
+ }
  if(file.profile){
    line('p',file.profile.width+' × '+file.profile.height+(file.profile.possible_proxy?' · Possible proxy. Another indexed track has a larger frame size, similar timing and the same sample count. The two may be unrelated.':' · Original recording quality unknown.'))
  }

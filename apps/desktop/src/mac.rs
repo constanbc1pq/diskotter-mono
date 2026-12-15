@@ -843,7 +843,7 @@ async fn worker<T: Send + 'static>(f: impl FnOnce() -> Result<T> + Send + 'stati
         .await
         .map_err(|_| "worker_failed")?
 }
-async fn consent(message: &str) -> bool {
+pub(crate) async fn consent(message: &str) -> bool {
     use rfd::{AsyncMessageDialog, MessageButtons, MessageDialogResult};
     matches!(
         AsyncMessageDialog::new()

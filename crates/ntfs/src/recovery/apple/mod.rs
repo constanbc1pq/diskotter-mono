@@ -157,6 +157,22 @@ impl View {
             h.finalize()
         )
     }
+    /// Original object ID and dates are recorded separately from the
+    /// restored file's operating-system metadata. HFS counts seconds since 1904.
+    pub fn dates(&self) -> HashMap<u64, (u64, u64)> {
+        let unix = |t: u64| {
+            if self.format == "APFS" {
+                t
+            } else {
+                t.saturating_sub(2_082_844_800)
+                    .saturating_mul(1_000_000_000)
+            }
+        };
+        self.records
+            .iter()
+            .map(|r| (r.id, (unix(r.created), unix(r.modified))))
+            .collect()
+    }
     pub fn matching_folder(&self, path: &str, inode: Option<u64>) -> Option<usize> {
         let key = normalized(path, self.case_sensitive);
         let mut hit = self
