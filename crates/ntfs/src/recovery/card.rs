@@ -441,6 +441,14 @@ impl<'a> Card<'a> {
         None
     }
     fn search(&self, current: Option<&Card>) -> Result<Layout> {
+        self.scoped(current, None, None)
+    }
+    fn scoped(
+        &self,
+        current: Option<&Card>,
+        mut folders: Option<&mut Vec<(u64, String)>>,
+        scope: Option<(u64, &str, bool)>,
+    ) -> Result<Layout> {
         let mut result = Layout {
             excluded: vec![],
             volume_offset: self.base.to_string(),
@@ -451,11 +459,13 @@ impl<'a> Card<'a> {
             candidates: vec![],
         };
         let mut seen = HashSet::new();
-        let mut pending = VecDeque::from([(String::new(), self.root, None)]);
+        let mut pending = VecDeque::from([(String::new(), self.root, None, false)]);
         let mut budget = MAX_HASH;
         let mut meta = 256usize << 20;
         let mut count = 0;
-        while let Some((parent, start, hint)) = pending.pop_front() {
+        while let Some((parent, start, hint, ancestor)) = pending.pop_front() {
+            let direct = scope.is_some_and(|s| s.0 == start && s.1 == parent.trim_end_matches('/'));
+            let within = direct || ancestor && scope.is_some_and(|s| s.2);
             if !seen.insert(start) || parent.len() > 2048 {
                 result.withheld += 1;
                 continue;
@@ -468,6 +478,14 @@ impl<'a> Card<'a> {
                     continue;
                 }
             };
+            if !parent.is_empty() {
+                if let Some(list) = folders.as_deref_mut() {
+                    if list.len() >= 50000 {
+                        return Err(Limit);
+                    }
+                    list.push((start, parent.trim_end_matches('/').to_owned()));
+                }
+            }
             meta = meta.checked_sub(data.len()).ok_or(Limit)?;
             for file in self.entries(&data, &mut result.withheld)? {
                 count += 1;
@@ -482,10 +500,14 @@ impl<'a> Card<'a> {
                             path + "/",
                             file.first,
                             self.ex.then_some((file.bytes, file.linear)),
+                            within,
                         ))
                     } else {
                         result.withheld += 1
                     }
+                    continue;
+                }
+                if folders.is_some() || (scope.is_some() && (!within || !file.deleted)) {
                     continue;
                 }
                 if file.valid > budget || result.candidates.len() >= 20000 {
@@ -676,4 +698,25 @@ pub fn layouts(src: &dyn Source) -> Result<Vec<Layout>> {
     let mut result = vec![current];
     result.extend(older);
     Ok(result)
+}
+
+pub(super) fn directory_list(src: &dyn Source, base: u64, size: u64) -> Result<Vec<(u64, String)>> {
+    let mut out = vec![];
+    Card::open(src, base, size)?.scoped(None, Some(&mut out), None)?;
+    Ok(out)
+}
+pub(super) fn slice_scan(
+    src: &dyn Source,
+    base: u64,
+    size: u64,
+    scope: Option<(u64, &str, bool)>,
+) -> Result<Layout> {
+    let card = Card::open(src, base, size)?;
+    if let Some((id, path, _)) = scope {
+        let list = directory_list(src, base, size)?;
+        if list.iter().filter(|(k, v)| *k == id && v == path).count() != 1 {
+            return Err(Bad);
+        }
+    }
+    card.scoped(None, None, scope)
 }

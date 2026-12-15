@@ -1,6 +1,7 @@
 //! Candidate discovery. Paths are local hints, never destination paths.
 use super::*;
 use serde::Serialize;
+pub mod apple;
 pub mod card;
 mod carve;
 mod folders;

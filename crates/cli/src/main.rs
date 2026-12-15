@@ -4,6 +4,34 @@ fn main() {
     let mut args = env::args_os().skip(1);
     let action = args.next().unwrap_or_default();
     let path = args.next();
+    if matches!(action.to_str(), Some("mac-list" | "mac-scan" | "mac-lost")) {
+        let src = path
+            .and_then(|p| Image::open(p).ok())
+            .unwrap_or_else(|| exit(2));
+        let views =
+            diskotter_ntfs::recovery::apple::Catalog::open(&src, &[], None, action == "mac-lost")
+                .unwrap_or_else(|_| exit(1));
+        if action == "mac-list" || action == "mac-lost" {
+            println!("{}", serde_json::to_string(&views).unwrap());
+        } else {
+            let parse = |s: std::ffi::OsString| {
+                s.to_str()
+                    .and_then(|k| k.parse::<usize>().ok())
+                    .unwrap_or_else(|| exit(2))
+            };
+            let index = args.next().map(parse).unwrap_or_else(|| exit(2));
+            let folder = args.next().map(parse);
+            let recurse = match args.next() {
+                None => true,
+                Some(x) if x == "--direct" => false,
+                _ => exit(2),
+            };
+            let v = views.views.get(index).unwrap_or_else(|| exit(1));
+            let layout = v.scan(&src, folder, recurse).unwrap_or_else(|_| exit(1));
+            println!("{}", serde_json::to_string(&layout).unwrap());
+        }
+        return;
+    }
     let folder = if action == "ntfs-folder" {
         let Some(folder) = args.next().and_then(|s| s.into_string().ok()) else {
             eprintln!(

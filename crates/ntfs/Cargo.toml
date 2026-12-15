@@ -12,3 +12,4 @@ diskotter-inspect.workspace=true
 jpeg-decoder={version="0.3",default-features=false}
 zip={version="4",default-features=false,features=["deflate"]}
 quick-xml="0.39"
+unicode-normalization="0.1"
