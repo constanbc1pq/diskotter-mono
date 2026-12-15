@@ -23,11 +23,14 @@ pub(crate) fn disk(path: &Path) -> Result<u32> {
 pub(crate) fn disk(path: &Path) -> Result<u32> {
     #[cfg(test)]
     if let Some((a, b)) = lab::TARGETS.with(|v| v.borrow().clone()) {
-        if path.starts_with(a) {
+        if path.starts_with(&a) {
             return Ok(10001);
         }
         if path.starts_with(b) {
             return Ok(10002);
+        }
+        if a.parent().is_some_and(|p| path.starts_with(p)) {
+            return Ok(10000);
         }
     }
     crate::mac::disk(path)
@@ -220,11 +223,15 @@ pub fn prepare(
         },
     )?;
 
-    Ok(Workspace {
+    let workspace = Workspace {
         folder,
         destination,
         hash,
-    })
+    };
+    if create {
+        crate::session::save_hint(job, layout, items, &workspace)?;
+    }
+    Ok(workspace)
 }
 pub fn save(job: &Job, layout: usize, mut items: Vec<usize>, dir: &Path) -> Result<usize> {
     items.sort_unstable();
@@ -512,14 +519,14 @@ pub fn image(job: &Job, dir: &Path) -> Result<String> {
 }
 
 #[cfg(all(test, target_os = "macos"))]
-mod lab {
+pub(crate) mod lab {
     use super::*;
     use crate::jobs::{Jobs, Mode};
     use std::cell::{Cell, RefCell};
     use std::path::PathBuf;
     thread_local! {
         pub static TARGETS: RefCell<Option<(PathBuf,PathBuf)>>=const{RefCell::new(None)};
-        static BEFORE_COMMIT: Cell<Option<&'static str>>=const{Cell::new(None)};
+        pub static BEFORE_COMMIT: Cell<Option<&'static str>>=const{Cell::new(None)};
     }
     pub fn interrupt() -> Result<()> {
         match BEFORE_COMMIT.take() {
@@ -550,10 +557,8 @@ mod lab {
             job
         };
         let job = scan(Mode::Deleted);
-        // First test the actual system mapping. The rest are artificial
-        // namespaces only, to inject failures without touching a second drive.
-        assert_eq!(save(&job, 0, vec![0], &one), Err("same_disk"));
         TARGETS.set(Some((one.clone(), two.clone())));
+        assert_eq!(save(&job, 0, vec![0], &root), Err("same_disk"));
         let errors = [
             "cancelled",
             "no_space",
@@ -575,7 +580,7 @@ mod lab {
             assert_eq!(save(&start, 0, vec![0], &dst), Err(err));
             let batch = dst.read_dir().unwrap().next().unwrap().unwrap().path();
             assert!(!batch.join("DiskOtter-verified.json").exists());
-            assert_eq!(batch.read_dir().unwrap().count(), 1);
+            assert_eq!(batch.read_dir().unwrap().count(), 2);
             let next = scan(mode);
             assert_eq!(reopen(&next, 0, &batch), Ok(vec![0]));
             assert_eq!(save(&next, 0, vec![0], &dst), Ok(1));

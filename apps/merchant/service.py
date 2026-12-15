@@ -281,6 +281,8 @@ def application(env, start):
             start('503 Service Unavailable', headers)
             return [b'{"error":"not_configured"}']
         merchant = Merchant(json.loads(CONFIG.read_bytes()))
+        if env['PATH_INFO']!='/webhook':
+            require(env.get('HTTP_X_DISKOTTER_MODE','test')==('pilot' if merchant.live else 'test'))
         result = dispatch(merchant, env['PATH_INFO'], env.get('HTTP_STRIPE_SIGNATURE',''),
                           env['wsgi.input'].read(n))
         start('200 OK', headers)

@@ -9,6 +9,7 @@ pub struct Evidence {
     pub format: &'static str,
     pub result: &'static str,
     pub thumbnail: bool,
+    pub detail: Option<&'static str>,
     pub dimensions: Option<(u16, u16)>,
     pub tracks: Vec<diskotter_inspect::Track>,
 }
@@ -18,6 +19,7 @@ impl Evidence {
             format,
             result,
             thumbnail: false,
+            detail: None,
             dimensions: None,
             tracks: vec![],
         }
@@ -92,7 +94,8 @@ fn xml(bytes: &[u8], root: &[u8], child: &[u8]) -> Option<Vec<Attributes>> {
     }
     (seen && found && depth == 0).then_some(references)
 }
-fn package(bytes: &[u8]) -> Option<&'static str> {
+fn package(bytes: &[u8], detail: &mut Option<&'static str>) -> Option<&'static str> {
+    *detail = Some("invalid_or_unsupported_archive");
     let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).ok()?;
     if zip.len() > 2048 {
         return None;
@@ -126,7 +129,9 @@ fn package(bytes: &[u8]) -> Option<&'static str> {
         }
         entries.insert(name, data);
     }
+    *detail = Some("content_types_missing_or_invalid");
     let types = xml(entries.get("[Content_Types].xml")?, b"Types", b"Override")?;
+    *detail = Some("root_relationship_missing_or_invalid");
     let rels = xml(
         entries.get("_rels/.rels")?,
         b"Relationships",
@@ -159,19 +164,47 @@ fn package(bytes: &[u8]) -> Option<&'static str> {
             });
         ok && matching.next().is_none()
     };
+    *detail = Some("unknown_root_or_mismatched_content_type");
     if path == "word/document.xml" && content_type(path, "wordprocessingml.document.main+xml") {
-        let body = xml(entries.get(path)?, b"document", b"body")?;
+        *detail = Some("document_body_missing_or_invalid");
+        let doc = entries.get(path)?;
+        let body = xml(doc, b"document", b"body")?;
         if body.len() != 1 {
             return None;
         }
+        *detail = Some("document_relationship_invalid");
+        let mut embedded = std::collections::BTreeSet::new();
+        let mut reader = quick_xml::Reader::from_reader(doc.as_slice());
+        loop {
+            use quick_xml::events::Event;
+            match reader.read_event().ok()? {
+                Event::Start(e) | Event::Empty(e) => {
+                    for a in e.attributes() {
+                        let a = a.ok()?;
+                        if matches!(a.key.as_ref(), b"r:embed" | b"r:link") {
+                            embedded.insert(a.unescape_value().ok()?.into_owned());
+                        }
+                    }
+                }
+                Event::Eof => break,
+                _ => {}
+            }
+        }
         if let Some(refs) = entries.get("word/_rels/document.xml.rels") {
+            let mut seen = std::collections::BTreeSet::new();
             for r in xml(refs, b"Relationships", b"Relationship")? {
+                let id = r.get("Id")?;
+                if !seen.insert(id.clone()) {
+                    return None;
+                }
                 if !is_rel(&r, "image") {
                     continue;
                 }
                 if r.contains_key("TargetMode") {
                     return None;
                 }
+                embedded.remove(id);
+                *detail = Some("linked_image_missing_or_empty");
                 let target = r.get("Target")?;
                 let name = if target.starts_with('/') {
                     target[1..].to_owned()
@@ -183,9 +216,14 @@ fn package(bytes: &[u8]) -> Option<&'static str> {
                 }
             }
         }
+        if !embedded.is_empty() {
+            *detail = Some("missing_image_relationship");
+            return None;
+        }
         return Some("DOCX");
     }
     if path == "xl/workbook.xml" && content_type(path, "spreadsheetml.sheet.main+xml") {
+        *detail = Some("workbook_or_relationship_invalid");
         let sheets = xml(entries.get(path)?, b"workbook", b"sheet")?;
         let targets = xml(
             entries.get("xl/_rels/workbook.xml.rels")?,
@@ -199,6 +237,7 @@ fn package(bytes: &[u8]) -> Option<&'static str> {
                 return None;
             }
         }
+        *detail = Some("worksheet_or_reference_missing_or_invalid");
         for sheet in sheets {
             let r = ids.remove(sheet.get("r:id")?)?;
             if !is_rel(r, "worksheet") || r.contains_key("TargetMode") {
@@ -274,12 +313,18 @@ fn verify(len: u64, mut read: impl FnMut(u64, usize) -> Option<Vec<u8>>) -> Evid
                 }
             }
         }
+        if evidence.result != "image_decoded" {
+            evidence.detail = Some("jpeg_incomplete_or_decode_limit")
+        }
         return evidence;
     }
-    if let Some(format) = package(&bytes) {
+    let mut detail = None;
+    if let Some(format) = package(&bytes, &mut detail) {
         Evidence::new(format, "required_parts_checked")
     } else {
-        Evidence::new("ZIP / Office", "unverified")
+        let mut out = Evidence::new("ZIP / Office", "unverified");
+        out.detail = detail;
+        out
     }
 }
 pub fn inspect_file(src: &dyn Source) -> Evidence {

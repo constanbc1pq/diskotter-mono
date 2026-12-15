@@ -13,7 +13,7 @@ let mode='video',current=null,busy=false,localEnabled=false,liveFolder=false
 function controls(locked){
  busy=locked
  for(const node of document.querySelectorAll('#layout,#back,#next,#open-task,#open-image,[data-action],#validation button'))node.disabled=locked
- el('save').disabled=locked||!picked.size
+ el('save').disabled=locked||!search?.export_enabled||!picked.size||picked.size>1000
 
  el('disk').disabled=el('refresh-disks').disabled=locked
  el('scan-disk').disabled=locked||!el('disk').value
@@ -197,6 +197,7 @@ async function boot(){
  el('save').hidden=!prefs.preview
  el('license').hidden=!prefs.can_retry
  document.querySelector('[data-action="begin"]').hidden=!prefs.can_buy
+ if(prefs.pilot)document.querySelector('[data-action="begin"]').textContent='Request pilot checkout'
 
  const smoke=await invoke('workspace_ready')
  localEnabled=await invoke('local_folder_enabled')
@@ -561,7 +562,7 @@ async function preview(item){
  const hex=data.slice(0,32).map(b=>b.toString(16).padStart(2,'0')).join(' ')
  const evidence=reply.evidence
  showEvidence(item,evidence,reply.spans)
- const detail=[evidence.format,evidence.result.replaceAll('_',' '),evidence.dimensions?.join(' × '),evidence.thumbnail?'Embedded image present':'',...evidence.tracks.map(t=>t.codec+' '+(Number(t.duration_ms)/1000).toFixed(2)+' s')].filter(Boolean).join(' · ')
+ const detail=[evidence.format,evidence.result.replaceAll('_',' '),evidence.detail?.replaceAll('_',' '),evidence.dimensions?.join(' × '),evidence.thumbnail?'Embedded image present':'',...evidence.tracks.map(t=>t.codec+' '+(Number(t.duration_ms)/1000).toFixed(2)+' s')].filter(Boolean).join(' · ')
  el('preview').textContent=detail+'\n'+f.origin.replaceAll('_',' ')+' · record '+f.record_id+'\nSHA-256 '+f.sha256+'\n\nFirst '+data.length+' bytes\n'+text+'\n\nHex header\n'+hex
  if(!['image_decoded','index_checked'].includes(evidence.result)||!current)return
  el('visual').hidden=false
@@ -633,7 +634,7 @@ for(const btn of document.querySelectorAll('[data-action]'))btn.onclick=async()=
      box.replaceChildren(title,list)
      for(const row of result.rows){
        const li=document.createElement('li')
-       li.textContent=[files()[row.item].name,row.matched?'Hash matched':'Read or hash failed',row.result.replaceAll('_',' '),row.thumbnail?'Embedded image':'',row.decode?.status].filter(Boolean).join(' · ')
+       li.textContent=[files()[row.item].name,row.matched?'Hash matched':'Read or hash failed',row.result.replaceAll('_',' '),row.detail?.replaceAll('_',' '),row.thumbnail?'Embedded image':'',row.decode?.status].filter(Boolean).join(' · ')
        list.append(li)
      }
      msg.textContent='Task saved. '+(Number(result.bytes)/1048576).toFixed(2)+' MiB selected · '+(Number(result.space)/1048576).toFixed(0)+' MiB free. '+(!result.enough?'Choose a larger target. ':result.eligible?'Eligible for test checkout. ':'No purchase available. ')+'A hash match verifies only the selected bytes.'

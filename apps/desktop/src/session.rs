@@ -26,6 +26,7 @@ const DELIVERED: &str = "export-completed.json";
 pub struct Settings {
     pub export_policy: String,
     purchase_enabled: bool,
+    checkout_mode: String,
     receipt_verification_key_hex: String,
     checkout_origin: String,
     approved_configurations: Vec<String>,
@@ -44,7 +45,13 @@ pub fn settings() -> &'static Settings {
             .expect("public configuration")
     })
 }
+#[cfg(all(test, target_os = "macos"))]
+thread_local! {static FIXTURE_KEY:std::cell::Cell<Option<VerifyingKey>>=const{std::cell::Cell::new(None)};}
 fn key() -> Result<VerifyingKey> {
+    #[cfg(all(test, target_os = "macos"))]
+    if let Some(k) = FIXTURE_KEY.get() {
+        return Ok(k);
+    }
     let s = &settings().receipt_verification_key_hex;
     if s.len() != 64 || !s.is_ascii() {
         return Err("checkout_disabled");
@@ -68,12 +75,16 @@ fn origin() -> Result<String> {
 }
 fn enabled() -> bool {
     let s = settings();
-    s.purchase_enabled && s.export_policy == "licensed" && key().is_ok() && origin().is_ok()
+    s.purchase_enabled
+        && matches!(s.checkout_mode.as_str(), "pilot" | "test")
+        && s.export_policy == "licensed"
+        && key().is_ok()
+        && origin().is_ok()
 }
 pub fn public() -> Value {
     let s = settings();
     json!({"preview":s.export_policy=="preview","can_buy":enabled(),"can_retry":key().is_ok(),
- "support":s.support_url,"feedback":s.feedback_url,"version":env!("CARGO_PKG_VERSION")})
+ "pilot":s.checkout_mode=="pilot","support":s.support_url,"feedback":s.feedback_url,"version":env!("CARGO_PKG_VERSION")})
 }
 impl Workspace {
     fn load<T: DeserializeOwned>(&self, name: &str) -> Result<Option<T>> {
@@ -135,6 +146,16 @@ impl Workspace {
         Ok(())
     }
 }
+pub(crate) fn save_hint(job: &Job, layout: usize, items: &[usize], ws: &Workspace) -> Result<()> {
+    if ws.load::<Value>("scan.json")?.is_none() {
+        ws.write(
+            "scan.json",
+            &json!({"version":2,"mode":job.mode,"input":job.input_type(),"layout":layout,
+    "recursive":job.scope.get().map(|s|s.2),"count":items.len()}),
+        )?;
+    }
+    Ok(())
+}
 fn configuration(job: &Job) -> &'static str {
     match job.mode {
         Mode::Folder if job.scope.get().is_some_and(|s| s.2) => "ntfs_recursive",
@@ -151,8 +172,11 @@ fn inspect(job: &Job, layout: usize, items: &[usize], ws: &Workspace) -> Result<
     let policy = settings();
     let class = configuration(job);
     let mut total = 0u64;
-    let mut safe = true;
+    let mut safe = !group.limited;
     let mut rows = Vec::new();
+    if disk(&ws.folder)? != ws.destination {
+        return Err("unknown_disk");
+    }
     let mut log = std::fs::File::create_new(
         ws.folder
             .join(format!("validation-{}.jsonl", Uuid::new_v4())),
@@ -209,6 +233,7 @@ fn inspect(job: &Job, layout: usize, items: &[usize], ws: &Workspace) -> Result<
                 continue;
             };
             let (w, h) = t.dimensions.unwrap_or_default();
+            safe &= w > 0 && h > 0;
             format!("{class}/{}-{w}x{h}", t.codec)
         } else {
             class.to_string()
@@ -262,7 +287,7 @@ fn inspect(job: &Job, layout: usize, items: &[usize], ws: &Workspace) -> Result<
         };
         let eligible = proof.eligible(true);
         safe &= eligible;
-        let row = json!({"item":item,"format":evidence.format,"result":evidence.result,"thumbnail":evidence.thumbnail,
+        let row = json!({"item":item,"format":evidence.format,"result":evidence.result,"detail":evidence.detail,"thumbnail":evidence.thumbnail,
     "decode":decoded,"matched":matched,"configuration":profile,"eligible":eligible});
         writeln!(log, "{row}")
             .and_then(|_| log.sync_data())
@@ -290,6 +315,7 @@ fn post(endpoint: &str, task: Uuid, order: Option<Uuid>) -> Result<Value> {
         .map_err(|_| "offline")?;
     let reply = client
         .post(format!("{}/{endpoint}", origin()?))
+        .header("X-DiskOtter-Mode", &settings().checkout_mode)
         .json(&body)
         .send()
         .map_err(|_| "offline")?;
@@ -319,13 +345,6 @@ pub fn handle(
     let ws = export::prepare(job, layout, &items, folder, action == "check")?;
     let s = ws.ticket(job, layout, action == "check")?;
     if action == "check" {
-        if ws.load::<Value>("scan.json")?.is_none() {
-            ws.write(
-                "scan.json",
-                &json!({"version":2,"mode":job.mode,"input":job.input_type(),"layout":layout,
-    "recursive":job.scope.get().map(|s|s.2),"count":items.len()}),
-            )?;
-        }
         return inspect(job, layout, &items, &ws);
     }
     let old = ws.load::<Uuid>(ORDER)?;
@@ -404,4 +423,91 @@ pub fn handle(
         _ => return Err("order_review"),
     }
     Ok(json!({"state":state,"order":id,"checkout":checkout,"delivered":reply["delivered"]==true}))
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+#[ignore = "uses scratch directories and generated image only"]
+fn signed_retry_matrix() {
+    use crate::export::lab::{BEFORE_COMMIT, TARGETS};
+    use crate::jobs::Jobs;
+    use ed25519_dalek::{Signer, SigningKey};
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let tasks = root.join("sessions");
+    let outputs = root.join("outputs");
+    std::fs::create_dir(&tasks).unwrap();
+    std::fs::create_dir(&outputs).unwrap();
+    TARGETS.set(Some((tasks.clone(), outputs.clone())));
+    let signing = SigningKey::from_bytes(&Sha256::digest(Uuid::new_v4().as_bytes()).into());
+    FIXTURE_KEY.set(Some(signing.verifying_key()));
+    let src = root.join("sample.img");
+    std::fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../qa/generated/PRIVATE_MARKER_NTFS.img"),
+        &src,
+    )
+    .unwrap();
+    for i in 0..20 {
+        let mode = if i % 2 == 0 {
+            Mode::Deleted
+        } else {
+            Mode::Formatted
+        };
+        let scan = || {
+            let jobs = Jobs::default();
+            let token = jobs.open(mode, &src).unwrap();
+            let job = jobs.find(&token.id).unwrap();
+            job.run(None).unwrap();
+            job
+        };
+        let dir = tasks.join(i.to_string());
+        let out = outputs.join(i.to_string());
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::create_dir(&out).unwrap();
+        let job = scan();
+        let checked = handle(&job, 0, vec![0], &dir, "check", None).unwrap();
+        assert_eq!(checked["rows"][0]["matched"], true);
+        assert_eq!(checked["eligible"], false);
+        let ws = export::prepare(&job, 0, &[0], &dir, false).unwrap();
+        let task = ws.ticket(&job, 0, false).unwrap();
+        let order = Uuid::new_v4();
+        ws.write(ORDER, &order).unwrap();
+        let grant = diskotter_delivery::Grant {
+            task: task.task,
+            order,
+            version: 1,
+        };
+        let receipt = Receipt {
+            grant,
+            signature: signing.sign(&grant.message()).to_bytes().to_vec(),
+        };
+        ws.write(GRANT, &receipt).unwrap();
+        let err = [
+            "cancelled",
+            "no_space",
+            "cannot_create",
+            "source_changed",
+            "write_failed",
+        ][i % 5];
+        BEFORE_COMMIT.set(Some(err));
+        let retry = |j: &Job| handle(j, 0, vec![0], &ws.folder, "retry", Some(&out));
+        assert_eq!(retry(&job), Err(err));
+        assert!(!ws.folder.join(DELIVERED).exists());
+        drop(job);
+        let new = scan();
+        assert_eq!(retry(&new).unwrap()["count"], 1);
+        assert_eq!(retry(&new).unwrap()["count"], 1);
+        assert_eq!(ws.load::<Uuid>(DELIVERED).unwrap(), Some(order));
+        if i % 2 == 0 {
+            ws.write(REFUND, &order).unwrap();
+            assert_eq!(retry(&new), Err("refunded"));
+        } else {
+            let mut corrupt = receipt;
+            corrupt.signature[0] ^= 1;
+            std::fs::write(ws.folder.join(GRANT), serde_json::to_vec(&corrupt).unwrap()).unwrap();
+            assert_eq!(retry(&new), Err("invalid_authorization"));
+        }
+    }
+    FIXTURE_KEY.set(None);
+    TARGETS.set(None);
 }

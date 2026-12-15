@@ -1,6 +1,7 @@
 {
   "website_origin": "",
   "support_url": "",
+  "checkout_mode": "test",
   "checkout_origin": "",
   "receipt_verification_key_hex": "",
   "update_verification_key_hex": "",
@@ -14,6 +15,5 @@
   "disabled_configurations": [],
   "web_copy_enabled": true,
   "feedback_url": "",
-  "demo_url": "",
   "rollout_percent": 0
 }
